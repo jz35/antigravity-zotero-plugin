@@ -1,5 +1,5 @@
-import { useState } from "preact/hooks";
-import type { ReaderTab, ZoteroAttachment, ZoteroItemDetail } from "../lib/types";
+import { useEffect, useRef, useState } from "preact/hooks";
+import type { ReaderTab, WorkspaceCandidate, ZoteroAttachment, ZoteroItemDetail } from "../lib/types";
 
 interface TopToolbarProps {
   tabs: ReaderTab[];
@@ -13,6 +13,7 @@ interface TopToolbarProps {
   libraryDrawerOpen: boolean;
   notesDrawerOpen: boolean;
   activeWorkspace: string | null;
+  availableWorkspaces: WorkspaceCandidate[];
   canSendMessage: boolean;
   onToggleLibraryDrawer: () => void;
   onToggleNotesDrawer: () => void;
@@ -24,6 +25,9 @@ interface TopToolbarProps {
   onToggleCropMode: () => void;
   onArchiveLastQA: () => void;
   onWorkspaceChange: (ws: string) => void;
+  onPickWorkspaceNative: () => void;
+  onBindCurrentChatWorkspace: () => void;
+  onRefreshWorkspaces: () => void;
 }
 
 export function TopToolbar({
@@ -38,6 +42,7 @@ export function TopToolbar({
   libraryDrawerOpen,
   notesDrawerOpen,
   activeWorkspace,
+  availableWorkspaces,
   canSendMessage,
   onToggleLibraryDrawer,
   onToggleNotesDrawer,
@@ -49,9 +54,23 @@ export function TopToolbar({
   onToggleCropMode,
   onArchiveLastQA,
   onWorkspaceChange,
+  onPickWorkspaceNative,
+  onBindCurrentChatWorkspace,
+  onRefreshWorkspaces,
 }: TopToolbarProps) {
-  const [editingWs, setEditingWs] = useState(false);
-  const [wsInput, setWsInput] = useState(activeWorkspace ?? "");
+  const [wsMenuOpen, setWsMenuOpen] = useState(false);
+  const wsWrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!wsMenuOpen) return;
+    const onDocDown = (e: MouseEvent) => {
+      if (wsWrapRef.current && !wsWrapRef.current.contains(e.target as Node)) {
+        setWsMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDocDown);
+    return () => document.removeEventListener("mousedown", onDocDown);
+  }, [wsMenuOpen]);
 
   const pdfAttachments: ZoteroAttachment[] = (activeItem?.attachments ?? []).filter(
     (a) => a.fileExists && (a.contentType === "application/pdf" || (a.filename ?? "").toLowerCase().endsWith(".pdf")),
@@ -59,7 +78,7 @@ export function TopToolbar({
 
   const wsShortName = activeWorkspace
     ? activeWorkspace.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || activeWorkspace
-    : "未绑定项目";
+    : "选择项目";
 
   return (
     <div>
@@ -111,7 +130,7 @@ export function TopToolbar({
         </button>
       </div>
 
-      {/* Row 2: PDF Controls, Multi-Attachment Switcher, Crop Mode, Archive Action */}
+      {/* Row 2: PDF Controls, Multi-Attachment Switcher, Crop Mode, Workspace Picker, Archive Action */}
       <div class="controls-bar">
         {pdfAttachments.length > 1 && (
           <select
@@ -187,45 +206,72 @@ export function TopToolbar({
 
         <div class="spacer" />
 
-        {editingWs ? (
-          <div class="controls-group">
-            <input
-              class="input"
-              style={{ width: "170px" }}
-              placeholder="输入项目绝对路径..."
-              value={wsInput}
-              onInput={(e) => setWsInput((e.target as HTMLInputElement).value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && wsInput.trim()) {
-                  onWorkspaceChange(wsInput.trim());
-                  setEditingWs(false);
-                } else if (e.key === "Escape") {
-                  setEditingWs(false);
-                }
-              }}
-            />
-            <button
-              class="btn primary"
-              onClick={() => {
-                if (wsInput.trim()) onWorkspaceChange(wsInput.trim());
-                setEditingWs(false);
-              }}
-            >
-              确定
-            </button>
-          </div>
-        ) : (
+        <div class="ws-picker-wrap" ref={wsWrapRef}>
           <button
-            class="btn ghost"
+            class={`btn ${wsMenuOpen ? "active" : "ghost"}`}
             onClick={() => {
-              setWsInput(activeWorkspace ?? "");
-              setEditingWs(true);
+              const opening = !wsMenuOpen;
+              setWsMenuOpen(opening);
+              if (opening) onRefreshWorkspaces();
             }}
-            title={activeWorkspace ? `当前绑定实验项目: ${activeWorkspace}（点击修改）` : "点击绑定当前实验项目路径"}
+            title={activeWorkspace ? `当前绑定项目: ${activeWorkspace}（点击切换）` : "选择要绑定 papers/ 笔记的项目"}
           >
-            📁 {wsShortName}
+            📁 {wsShortName} ▾
           </button>
-        )}
+
+          {wsMenuOpen && (
+            <div class="ws-menu">
+              {canSendMessage && (
+                <button
+                  class="ws-menu-item"
+                  onClick={() => {
+                    setWsMenuOpen(false);
+                    onBindCurrentChatWorkspace();
+                  }}
+                >
+                  <span>⚡ 自动绑定当前对话项目</span>
+                </button>
+              )}
+              <button
+                class="ws-menu-item"
+                onClick={() => {
+                  setWsMenuOpen(false);
+                  onPickWorkspaceNative();
+                }}
+              >
+                <span>📂 浏览并选择本地文件夹...</span>
+              </button>
+
+              {availableWorkspaces.length > 0 && (
+                <>
+                  <div class="ws-menu-divider" />
+                  <div class="ws-menu-label">可切换的本地项目</div>
+                  {availableWorkspaces.map((ws) => {
+                    const isActive = activeWorkspace?.toLowerCase() === ws.path.toLowerCase();
+                    return (
+                      <button
+                        key={ws.path}
+                        class={`ws-menu-item ${isActive ? "active" : ""}`}
+                        title={ws.path}
+                        onClick={() => {
+                          setWsMenuOpen(false);
+                          onWorkspaceChange(ws.path);
+                        }}
+                      >
+                        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          {isActive ? "✓ " : ""}{ws.name}
+                        </span>
+                        <span style={{ fontSize: "10.5px", color: "var(--text-tertiary)", flexShrink: 0 }}>
+                          {ws.hasPapers ? "papers/" : ws.isRecent ? "最近" : ""}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </>
+              )}
+            </div>
+          )}
+        </div>
 
         {activeItem && canSendMessage && (
           <button

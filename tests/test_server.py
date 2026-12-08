@@ -216,7 +216,7 @@ class ZoteroMCPServerTests(unittest.TestCase):
         )
         by_id = {r["id"]: r for r in responses}
 
-        self.assertEqual(len(by_id[2]["result"]["tools"]), 18)
+        self.assertEqual(len(by_id[2]["result"]["tools"]), 20)
 
         status = json.loads(by_id[3]["result"]["content"][0]["text"])
         self.assertTrue(status["connected"])

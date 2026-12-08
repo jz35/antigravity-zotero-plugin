@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import re
+import subprocess
+import sys
 import uuid
 from pathlib import Path
 from typing import Any
@@ -73,6 +76,128 @@ def _save_reader_state(store: ZoteroStore, state: dict[str, Any]) -> dict[str, A
     return state
 
 
+def discover_local_workspaces(state: dict[str, Any]) -> list[dict[str, Any]]:
+    """Discover recent and local project directories (git repos or folders with papers/) for dropdown selection."""
+    seen: set[str] = set()
+    results: list[dict[str, Any]] = []
+
+    def add_candidate(p: Path, *, is_recent: bool = False) -> None:
+        try:
+            resolved = p.expanduser().resolve()
+        except OSError:
+            return
+        if not resolved.is_dir():
+            return
+        key = str(resolved).lower() if sys.platform == "win32" else str(resolved)
+        if key in seen:
+            return
+        seen.add(key)
+        results.append(
+            {
+                "path": str(resolved),
+                "name": resolved.name or str(resolved),
+                "hasPapers": (resolved / "papers").is_dir(),
+                "isRecent": is_recent,
+            }
+        )
+
+    active_ws = state.get("activeWorkspace")
+    if active_ws:
+        add_candidate(Path(str(active_ws)), is_recent=True)
+    for rw in state.get("recentWorkspaces") or []:
+        if rw:
+            add_candidate(Path(str(rw)), is_recent=True)
+
+    # Scan parent directories of recent workspaces + common project roots
+    scan_roots: list[Path] = []
+    for item in list(results):
+        parent = Path(item["path"]).parent
+        if parent != Path(item["path"]) and parent not in scan_roots:
+            scan_roots.append(parent)
+
+    env_roots = os.environ.get("ZOTERO_WORKSPACES_ROOT", "").strip()
+    if env_roots:
+        for seg in env_roots.split(os.pathsep):
+            if seg.strip():
+                scan_roots.append(Path(seg.strip()).expanduser())
+
+    home = Path.home()
+    for default_root in (
+        home / "Projects",
+        home / "projects",
+        home / "code",
+        home / "workspace",
+        home / "Documents" / "Projects",
+        Path("D:/Projects"),
+        Path("C:/Projects"),
+        Path("E:/Projects"),
+    ):
+        if default_root.is_dir() and default_root not in scan_roots:
+            scan_roots.append(default_root)
+
+    for root in scan_roots:
+        if len(results) >= 30:
+            break
+        try:
+            entries = sorted(root.iterdir(), key=lambda x: x.name.lower())
+        except OSError:
+            continue
+        for child in entries:
+            if len(results) >= 30:
+                break
+            if not child.is_dir() or child.name.startswith("."):
+                continue
+            if (child / ".git").exists() or (child / "papers").is_dir():
+                add_candidate(child, is_recent=False)
+
+    return results
+
+
+def _open_native_folder_dialog(initial_dir: str | None = None) -> str | None:
+    """Open an OS-native folder chooser dialog so the user never needs to type a path."""
+    if sys.platform == "darwin":
+        script = 'POSIX path of (choose folder with prompt "Select Experiment Project Folder")'
+        proc = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=120)
+        out = (proc.stdout or "").strip()
+        return out if proc.returncode == 0 and out else None
+
+    # Prefer Python stdlib tkinter (cross-platform on Windows/Linux/macOS)
+    tk_code = (
+        "import sys, tkinter as tk; from tkinter import filedialog; "
+        "r = tk.Tk(); r.withdraw(); r.attributes('-topmost', True); "
+        "init = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] else None; "
+        "p = filedialog.askdirectory(title='选择实验项目目录 (Select Project Folder)', initialdir=init); "
+        "r.destroy(); print(p or '')"
+    )
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-c", tk_code, initial_dir or ""],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=120,
+        )
+        out = (proc.stdout or "").strip()
+        if proc.returncode == 0:
+            return out or None
+    except Exception:
+        pass
+
+    if sys.platform.startswith("linux"):
+        for cmd in (
+            ["zenity", "--file-selection", "--directory", "--title=Select Project Folder"],
+            ["kdialog", "--getexistingdirectory", initial_dir or str(Path.home())],
+        ):
+            try:
+                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+                out = (proc.stdout or "").strip()
+                if proc.returncode == 0 and out:
+                    return out
+            except FileNotFoundError:
+                continue
+    return None
+
+
 def _pick_pdf_attachment(
     store: ZoteroStore,
     item_key: str,
@@ -127,6 +252,14 @@ def tool_zotero_open_reader(store: ZoteroStore, args: dict[str, Any]) -> dict[st
     workspace_dir = str(args.get("workspace_dir", "")).strip() or None
 
     state = _load_reader_state(store)
+    if not workspace_dir and not state.get("activeWorkspace"):
+        env_ws = (
+            os.environ.get("ANTIGRAVITY_WORKSPACE_DIR", "").strip()
+            or os.environ.get("WORKSPACE_DIR", "").strip()
+        )
+        if env_ws and Path(env_ws).is_dir():
+            workspace_dir = env_ws
+
     if workspace_dir:
         resolved_ws = str(Path(workspace_dir).expanduser().resolve())
         state["activeWorkspace"] = resolved_ws
@@ -209,6 +342,7 @@ def tool_zotero_open_reader(store: ZoteroStore, args: dict[str, Any]) -> dict[st
         "initialItems": initial_items,
         "selectedCollection": collection,
         "state": state,
+        "availableWorkspaces": discover_local_workspaces(state),
         "activeItem": active_item,
         "targetPage": page,
         "targetAttachmentKey": attachment_key,
@@ -338,6 +472,34 @@ def tool_zotero_app_browse(store: ZoteroStore, args: dict[str, Any]) -> dict[str
             "offset": int(args.get("offset", 0)),
         },
     )
+
+
+def tool_zotero_app_list_workspaces(store: ZoteroStore, args: dict[str, Any]) -> dict[str, Any]:
+    state = _load_reader_state(store)
+    return {
+        "activeWorkspace": state.get("activeWorkspace"),
+        "workspaces": discover_local_workspaces(state),
+    }
+
+
+def tool_zotero_app_pick_workspace(store: ZoteroStore, args: dict[str, Any]) -> dict[str, Any]:
+    state = _load_reader_state(store)
+    initial_dir = state.get("activeWorkspace") or (
+        str(Path(state["recentWorkspaces"][0]).parent) if state.get("recentWorkspaces") else None
+    )
+    selected = _open_native_folder_dialog(initial_dir)
+    if not selected:
+        return {"cancelled": True, "activeWorkspace": state.get("activeWorkspace")}
+    resolved = str(Path(selected).expanduser().resolve())
+    state["activeWorkspace"] = resolved
+    recent = [w for w in state.get("recentWorkspaces", []) if w != resolved]
+    state["recentWorkspaces"] = [resolved, *recent][:8]
+    _save_reader_state(store, state)
+    return {
+        "cancelled": False,
+        "activeWorkspace": resolved,
+        "workspaces": discover_local_workspaces(state),
+    }
 
 
 def tool_zotero_app_get_crop_preview(store: ZoteroStore, args: dict[str, Any]) -> dict[str, Any]:
@@ -486,5 +648,27 @@ TOOL_DEFS: dict[str, dict[str, Any]] = {
             "additionalProperties": False,
         },
         "handler": tool_zotero_app_get_crop_preview,
+    },
+    "zotero_app_list_workspaces": {
+        "name": "zotero_app_list_workspaces",
+        "description": "App-only tool: list recent and discovered local project workspaces for selection.",
+        "_meta": _APP_ONLY_META,
+        "inputSchema": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": False,
+        },
+        "handler": tool_zotero_app_list_workspaces,
+    },
+    "zotero_app_pick_workspace": {
+        "name": "zotero_app_pick_workspace",
+        "description": "App-only tool: open a native folder picker dialog to choose a project workspace.",
+        "_meta": _APP_ONLY_META,
+        "inputSchema": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": False,
+        },
+        "handler": tool_zotero_app_pick_workspace,
     },
 }

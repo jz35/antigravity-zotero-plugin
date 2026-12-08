@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "preact/hooks";
-import type { PDFDocumentProxy } from "pdfjs-dist";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import type { PDFDocumentProxy, PageViewport } from "pdfjs-dist";
 import { pdfjsLib } from "../lib/pdfLoader";
-import type { ZoteroAnnotation } from "../lib/types";
+import type { ActiveSelection, HighlightRect, ZoteroAnnotation } from "../lib/types";
 
 interface PdfViewportProps {
   pdfDoc: PDFDocumentProxy | null;
@@ -11,9 +11,22 @@ interface PdfViewportProps {
   annotations: ZoteroAnnotation[];
   attachmentLabel: string;
   attachmentKey: string | null;
+  activeSelection: ActiveSelection | null;
   onCurrentPageChange: (page: number) => void;
-  onTextSelected: (payload: { page: number; text: string; x: number; y: number }) => void;
-  onRegionCropped: (payload: { page: number; pngDataUrl: string; x: number; y: number }) => void;
+  onTextSelected: (payload: {
+    page: number;
+    text: string;
+    highlightRects: HighlightRect[];
+    x: number;
+    y: number;
+  }) => void;
+  onRegionCropped: (payload: {
+    page: number;
+    pngDataUrl: string;
+    highlightRects: HighlightRect[];
+    x: number;
+    y: number;
+  }) => void;
 }
 
 interface PageCardProps {
@@ -22,8 +35,17 @@ interface PageCardProps {
   zoom: number;
   cropMode: boolean;
   pageAnnotations: ZoteroAnnotation[];
-  onRegionCropped: (payload: { page: number; pngDataUrl: string; x: number; y: number }) => void;
+  activeSelectionRects: HighlightRect[] | null;
+  onRegionCropped: (payload: {
+    page: number;
+    pngDataUrl: string;
+    highlightRects: HighlightRect[];
+    x: number;
+    y: number;
+  }) => void;
 }
+
+const EMPTY_ANNOTATIONS: ZoteroAnnotation[] = [];
 
 function PdfPageCard({
   pdfDoc,
@@ -31,13 +53,17 @@ function PdfPageCard({
   zoom,
   cropMode,
   pageAnnotations,
+  activeSelectionRects,
   onRegionCropped,
 }: PageCardProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const textLayerRef = useRef<HTMLDivElement>(null);
+  const viewportRef = useRef<PageViewport | null>(null);
+
   const [visible, setVisible] = useState(pageNumber <= 2);
   const [dims, setDims] = useState<{ width: number; height: number }>({ width: 620, height: 840 });
+  const [renderSeq, setRenderSeq] = useState(0);
   const [highlightBoxes, setHighlightBoxes] = useState<
     Array<{ key: string; left: number; top: number; width: number; height: number; color: string; title: string }>
   >([]);
@@ -58,6 +84,8 @@ function PdfPageCard({
     return () => obs.disconnect();
   }, []);
 
+  // Effect 1: Render PDF canvas & selectable text layer ONLY when doc/page/zoom/visibility changes.
+  // Never re-runs on selection, scrolling, or drawer toggles, preserving native browser text selection.
   useEffect(() => {
     if (!visible) return;
     let cancelled = false;
@@ -67,6 +95,7 @@ function PdfPageCard({
       const page = await pdfDoc.getPage(pageNumber);
       if (cancelled) return;
       const viewport = page.getViewport({ scale: zoom });
+      viewportRef.current = viewport;
       setDims({ width: viewport.width, height: viewport.height });
 
       const canvas = canvasRef.current;
@@ -92,14 +121,13 @@ function PdfPageCard({
       }
       if (cancelled) return;
 
-      // Render selectable text layer
       const textLayerDiv = textLayerRef.current;
       if (textLayerDiv) {
         textLayerDiv.innerHTML = "";
         const textContent = await page.getTextContent();
         if (cancelled) return;
         for (const rawItem of textContent.items) {
-          const item = rawItem as { str?: string; transform?: number[]; width?: number; height?: number };
+          const item = rawItem as { str?: string; transform?: number[] };
           if (!item.str || !item.transform) continue;
           const tx = pdfjsLib.Util.transform(viewport.transform, item.transform);
           const fontHeight = Math.hypot(tx[2], tx[3]) || 12;
@@ -111,49 +139,59 @@ function PdfPageCard({
           textLayerDiv.appendChild(span);
         }
       }
-
-      // Compute Zotero native highlight overlay rectangles
-      const boxes: Array<{
-        key: string;
-        left: number;
-        top: number;
-        width: number;
-        height: number;
-        color: string;
-        title: string;
-      }> = [];
-      for (const ann of pageAnnotations) {
-        const rects = ann.position?.rects;
-        if (!rects) continue;
-        rects.forEach((r, idx) => {
-          const vr = viewport.convertToViewportRectangle(r);
-          const left = Math.min(vr[0], vr[2]);
-          const top = Math.min(vr[1], vr[3]);
-          const width = Math.abs(vr[2] - vr[0]);
-          const height = Math.abs(vr[3] - vr[1]);
-          if (width > 1 && height > 1) {
-            boxes.push({
-              key: `${ann.annotationKey}-${idx}`,
-              left,
-              top,
-              width,
-              height,
-              color: ann.color || "#ffd400",
-              title: [ann.comment ? `批注: ${ann.comment}` : "", ann.text ? `原文: ${ann.text}` : ""]
-                .filter(Boolean)
-                .join("\n"),
-            });
-          }
-        });
+      if (!cancelled) {
+        setRenderSeq((s) => s + 1);
       }
-      if (!cancelled) setHighlightBoxes(boxes);
     })();
 
     return () => {
       cancelled = true;
       renderTask?.cancel();
     };
-  }, [pdfDoc, pageNumber, zoom, visible, pageAnnotations]);
+  }, [pdfDoc, pageNumber, zoom, visible]);
+
+  // Effect 2: Compute Zotero native highlight overlay boxes independently without clearing the text layer.
+  useEffect(() => {
+    const viewport = viewportRef.current;
+    if (!viewport || pageAnnotations.length === 0) {
+      setHighlightBoxes([]);
+      return;
+    }
+    const boxes: Array<{
+      key: string;
+      left: number;
+      top: number;
+      width: number;
+      height: number;
+      color: string;
+      title: string;
+    }> = [];
+    for (const ann of pageAnnotations) {
+      const rects = ann.position?.rects;
+      if (!rects) continue;
+      rects.forEach((r, idx) => {
+        const vr = viewport.convertToViewportRectangle(r);
+        const left = Math.min(vr[0], vr[2]);
+        const top = Math.min(vr[1], vr[3]);
+        const width = Math.abs(vr[2] - vr[0]);
+        const height = Math.abs(vr[3] - vr[1]);
+        if (width > 1 && height > 1) {
+          boxes.push({
+            key: `${ann.annotationKey}-${idx}`,
+            left,
+            top,
+            width,
+            height,
+            color: ann.color || "#ffd400",
+            title: [ann.comment ? `批注: ${ann.comment}` : "", ann.text ? `原文: ${ann.text}` : ""]
+              .filter(Boolean)
+              .join("\n"),
+          });
+        }
+      });
+    }
+    setHighlightBoxes(boxes);
+  }, [renderSeq, pageAnnotations]);
 
   const handleMouseDown = (e: MouseEvent) => {
     if (!cropMode || !wrapRef.current) return;
@@ -206,6 +244,7 @@ function PdfPageCard({
     onRegionCropped({
       page: pageNumber,
       pngDataUrl: out.toDataURL("image/png"),
+      highlightRects: [{ left, top, width, height }],
       x: e.clientX,
       y: e.clientY + 10,
     });
@@ -252,6 +291,22 @@ function PdfPageCard({
           />
         ))}
       </div>
+      {activeSelectionRects && activeSelectionRects.length > 0 && (
+        <div class="pdf-selection-layer">
+          {activeSelectionRects.map((r, i) => (
+            <div
+              key={i}
+              class="active-selection-rect"
+              style={{
+                left: `${r.left}px`,
+                top: `${r.top}px`,
+                width: `${r.width}px`,
+                height: `${r.height}px`,
+              }}
+            />
+          ))}
+        </div>
+      )}
       {normBox && (
         <div
           class="crop-rect-box"
@@ -274,11 +329,30 @@ export function PdfViewport({
   jumpRequest,
   annotations,
   attachmentKey,
+  activeSelection,
   onCurrentPageChange,
   onTextSelected,
   onRegionCropped,
 }: PdfViewportProps) {
   const stageRef = useRef<HTMLDivElement>(null);
+
+  // Memoize per-page annotations so PdfPageCard receives stable array references across re-renders
+  const annotationsByPage = useMemo(() => {
+    const map = new Map<number, ZoteroAnnotation[]>();
+    for (const a of annotations) {
+      if (attachmentKey && a.attachmentKey.toUpperCase() !== attachmentKey.toUpperCase()) {
+        continue;
+      }
+      const pIdx = a.position?.pageIndex;
+      if (typeof pIdx === "number") {
+        const pno = pIdx + 1;
+        const list = map.get(pno);
+        if (list) list.push(a);
+        else map.set(pno, [a]);
+      }
+    }
+    return map;
+  }, [annotations, attachmentKey]);
 
   useEffect(() => {
     if (!jumpRequest || !stageRef.current) return;
@@ -307,18 +381,38 @@ export function PdfViewport({
     if (cropMode) return;
     const sel = window.getSelection();
     const text = sel?.toString().trim() ?? "";
-    if (!text || text.length < 2) return;
+    if (!text || text.length < 2 || !sel || sel.rangeCount === 0) return;
 
-    let node: Node | null = sel?.anchorNode ?? null;
-    let pageNum = 1;
+    let node: Node | null = sel.anchorNode ?? null;
+    let pageEl: HTMLElement | null = null;
     while (node) {
       if (node instanceof HTMLElement && node.dataset.page) {
-        pageNum = parseInt(node.dataset.page, 10) || 1;
+        pageEl = node;
         break;
       }
       node = node.parentNode;
     }
-    onTextSelected({ page: pageNum, text, x: e.clientX, y: e.clientY + 12 });
+    const pageNum = pageEl ? parseInt(pageEl.dataset.page || "1", 10) || 1 : 1;
+
+    // Capture exact visual highlight rects relative to the page wrapper so the highlight stays visible
+    const highlightRects: HighlightRect[] = [];
+    if (pageEl) {
+      const pageBox = pageEl.getBoundingClientRect();
+      const range = sel.getRangeAt(0);
+      const clientRects = range.getClientRects();
+      for (let i = 0; i < clientRects.length; i++) {
+        const r = clientRects[i];
+        if (r.width < 1 || r.height < 1) continue;
+        highlightRects.push({
+          left: r.left - pageBox.left,
+          top: r.top - pageBox.top,
+          width: r.width,
+          height: r.height,
+        });
+      }
+    }
+
+    onTextSelected({ page: pageNum, text, highlightRects, x: e.clientX, y: e.clientY + 12 });
   };
 
   if (!pdfDoc) {
@@ -329,24 +423,20 @@ export function PdfViewport({
 
   return (
     <div ref={stageRef} class="pdf-stage" onScroll={handleScroll} onMouseUp={handleMouseUp}>
-      {pageNums.map((pno) => {
-        const pageAnns = annotations.filter(
-          (a) =>
-            (!attachmentKey || a.attachmentKey.toUpperCase() === attachmentKey.toUpperCase()) &&
-            a.position?.pageIndex === pno - 1,
-        );
-        return (
-          <PdfPageCard
-            key={`${attachmentKey ?? "pdf"}-${pno}`}
-            pdfDoc={pdfDoc}
-            pageNumber={pno}
-            zoom={zoom}
-            cropMode={cropMode}
-            pageAnnotations={pageAnns}
-            onRegionCropped={onRegionCropped}
-          />
-        );
-      })}
+      {pageNums.map((pno) => (
+        <PdfPageCard
+          key={`${attachmentKey ?? "pdf"}-${pno}`}
+          pdfDoc={pdfDoc}
+          pageNumber={pno}
+          zoom={zoom}
+          cropMode={cropMode}
+          pageAnnotations={annotationsByPage.get(pno) ?? EMPTY_ANNOTATIONS}
+          activeSelectionRects={
+            activeSelection && activeSelection.page === pno ? activeSelection.highlightRects ?? null : null
+          }
+          onRegionCropped={onRegionCropped}
+        />
+      ))}
     </div>
   );
 }

@@ -9,7 +9,10 @@ interface ProjectNotesDrawerProps {
   notes: ProjectPaperNotes | null;
   loading: boolean;
   canUpdateContext: boolean;
+  canSendMessage: boolean;
   onRefresh: () => void;
+  onPickWorkspaceNative: () => void;
+  onBindCurrentChatWorkspace: () => void;
   onOpenMarkdownFile: (uri: string) => void;
   onJumpToAnchor: (attachmentLabel: string | null, page: number) => void;
   onAttachArchivedQA: (entry: ArchivedQAEntry) => void;
@@ -22,7 +25,10 @@ export function ProjectNotesDrawer({
   notes,
   loading,
   canUpdateContext,
+  canSendMessage,
   onRefresh,
+  onPickWorkspaceNative,
+  onBindCurrentChatWorkspace,
   onOpenMarkdownFile,
   onJumpToAnchor,
   onAttachArchivedQA,
@@ -82,8 +88,16 @@ export function ProjectNotesDrawer({
 
       <div class="drawer-scroll">
         {!workspaceDir ? (
-          <div style={{ color: "var(--text-secondary)", fontSize: "12px", padding: "12px 6px", lineHeight: 1.5 }}>
-            尚未绑定当前实验项目目录。点击顶部「📁 未绑定项目」填入项目根目录，或在对话中让 Agent 打开/归档论文后将自动绑定。
+          <div style={{ color: "var(--text-secondary)", fontSize: "12px", padding: "12px 6px", lineHeight: 1.5, display: "flex", flexDirection: "column", gap: "8px" }}>
+            <div>尚未绑定当前实验项目目录。无需手动输入路径，可直接选择：</div>
+            {canSendMessage && (
+              <button class="btn primary" onClick={onBindCurrentChatWorkspace}>
+                ⚡ 自动绑定当前对话项目
+              </button>
+            )}
+            <button class="btn" onClick={onPickWorkspaceNative}>
+              📂 浏览并选择本地文件夹...
+            </button>
           </div>
         ) : loading ? (
           <div style={{ color: "var(--text-tertiary)", padding: "12px 6px" }}>正在读取项目笔记...</div>

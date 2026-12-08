@@ -107,6 +107,13 @@ export interface ProjectPaperNotes {
   qaEntries: ArchivedQAEntry[];
 }
 
+export interface WorkspaceCandidate {
+  path: string;
+  name: string;
+  hasPapers: boolean;
+  isRecent: boolean;
+}
+
 export interface ReaderInitPayload {
   libraries: ZoteroLibrary[];
   collections: ZoteroCollection[];
@@ -117,10 +124,18 @@ export interface ReaderInitPayload {
   };
   selectedCollection?: string | null;
   state: ReaderPersistedState;
+  availableWorkspaces?: WorkspaceCandidate[];
   activeItem?: ZoteroItemDetail | null;
   targetPage?: number | null;
   targetAttachmentKey?: string | null;
   activeProjectNotes?: ProjectPaperNotes | null;
+}
+
+export interface HighlightRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
 }
 
 export interface ActiveSelection {
@@ -129,6 +144,7 @@ export interface ActiveSelection {
   attachmentLabel: string;
   attachmentKey: string | null;
   text?: string;
+  highlightRects?: HighlightRect[];
   cropId?: string;
   cropPath?: string;
   cropDataUrl?: string;

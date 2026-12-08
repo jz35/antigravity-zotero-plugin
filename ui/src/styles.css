@@ -356,7 +356,6 @@ body,
   inset: 0;
   overflow: hidden;
   line-height: 1;
-  opacity: 0.25;
 }
 .pdf-text-layer span {
   position: absolute;
@@ -366,7 +365,73 @@ body,
   cursor: text;
 }
 .pdf-text-layer ::selection {
-  background: rgba(37, 99, 235, 0.35);
+  background: rgba(37, 99, 235, 0.3);
+}
+
+.pdf-selection-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 12;
+}
+.active-selection-rect {
+  position: absolute;
+  background: rgba(37, 99, 235, 0.28);
+  border-bottom: 1.5px solid rgba(37, 99, 235, 0.6);
+  border-radius: 2px;
+}
+
+/* Workspace selector dropdown */
+.ws-picker-wrap {
+  position: relative;
+}
+.ws-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 45;
+  width: 270px;
+  max-height: 320px;
+  overflow-y: auto;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-primary);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+  padding: 4px;
+}
+.ws-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  text-align: left;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+  font-size: 12px;
+}
+.ws-menu-item:hover {
+  background: var(--bg-secondary);
+}
+.ws-menu-item.active {
+  background: var(--accent-bg);
+  color: var(--accent-text);
+  font-weight: 500;
+}
+.ws-menu-divider {
+  height: 1px;
+  background: var(--border-secondary);
+  margin: 4px 2px;
+}
+.ws-menu-label {
+  padding: 4px 8px 2px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-tertiary);
 }
 
 .pdf-annot-layer {

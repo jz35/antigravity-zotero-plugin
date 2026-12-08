@@ -16,10 +16,12 @@ import { callJsonTool, loadPdfBytes, pdfjsLib } from "./lib/pdfLoader";
 import type {
   ActiveSelection,
   ArchivedQAEntry,
+  HighlightRect,
   ProjectPaperNotes,
   ReaderInitPayload,
   ReaderPersistedState,
   ReaderTab,
+  WorkspaceCandidate,
   ZoteroCollection,
   ZoteroItemDetail,
   ZoteroItemSummary,
@@ -56,6 +58,7 @@ function ZoteroReaderApp() {
   const [libraryDrawerOpen, setLibraryDrawerOpen] = useState(true);
   const [notesDrawerOpen, setNotesDrawerOpen] = useState(false);
   const [activeWorkspace, setActiveWorkspace] = useState<string | null>(null);
+  const [availableWorkspaces, setAvailableWorkspaces] = useState<WorkspaceCandidate[]>([]);
   const [projectNotes, setProjectNotes] = useState<ProjectPaperNotes | null>(null);
   const [notesLoading, setNotesLoading] = useState(false);
 
@@ -64,6 +67,34 @@ function ZoteroReaderApp() {
 
   const jumpSeqRef = useRef(0);
   const pdfDocRef = useRef<PDFDocumentProxy | null>(null);
+
+  const clearSelection = useCallback(() => {
+    setSelection(null);
+    try {
+      window.getSelection()?.removeAllRanges();
+    } catch {
+      // Ignore selection clear errors
+    }
+  }, []);
+
+  // Dismiss both the persistent highlight overlay and the floating popover when clicking elsewhere or pressing Escape
+  useEffect(() => {
+    if (!selection) return;
+    const onDocMouseDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && target.closest(".selection-popover")) return;
+      clearSelection();
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") clearSelection();
+    };
+    document.addEventListener("mousedown", onDocMouseDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onDocMouseDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [selection, clearSelection]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -155,6 +186,9 @@ function ZoteroReaderApp() {
         setActiveTabKey(st.activeTabKey ?? null);
         setActiveWorkspace(st.activeWorkspace ?? null);
         if (st.zoom) setZoom(st.zoom);
+      }
+      if (Array.isArray(payload.availableWorkspaces)) {
+        setAvailableWorkspaces(payload.availableWorkspaces);
       }
       if (payload.activeItem) {
         const item = payload.activeItem;
@@ -327,7 +361,7 @@ function ZoteroReaderApp() {
       await mcpApp.updateModelContext({
         content: [{ type: "text", text: buildSelectionContextBlock(selection, activeItem) }],
       });
-      setSelection(null);
+      clearSelection();
       showToast("已挂载到左侧聊天输入框，可直接打字提问");
     } catch (err) {
       showToast(`挂载失败: ${err instanceof Error ? err.message : String(err)}`);
@@ -347,14 +381,20 @@ function ZoteroReaderApp() {
         role: "user",
         content: [{ type: "text", text: fullText }],
       });
-      setSelection(null);
+      clearSelection();
       showToast("已发送快捷提问到左侧对话");
     } catch (err) {
       showToast(`发送失败: ${err instanceof Error ? err.message : String(err)}`);
     }
   };
 
-  const handleRegionCropped = async (payload: { page: number; pngDataUrl: string; x: number; y: number }) => {
+  const handleRegionCropped = async (payload: {
+    page: number;
+    pngDataUrl: string;
+    highlightRects: HighlightRect[];
+    x: number;
+    y: number;
+  }) => {
     if (!activeItem) return;
     try {
       const staged = await callJsonTool<{ cropId: string; cropPath: string }>(mcpApp, "zotero_app_stage_crop", {
@@ -368,6 +408,7 @@ function ZoteroReaderApp() {
         page: payload.page,
         attachmentLabel: currentAttachmentLabel,
         attachmentKey: activeAttachmentKey,
+        highlightRects: payload.highlightRects,
         cropId: staged.cropId,
         cropPath: staged.cropPath,
         cropDataUrl: payload.pngDataUrl,
@@ -377,6 +418,60 @@ function ZoteroReaderApp() {
       setCropMode(false);
     } catch (err) {
       showToast(`截图暂存失败: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const handleRefreshWorkspaces = async () => {
+    try {
+      const res = await callJsonTool<{ activeWorkspace: string | null; workspaces: WorkspaceCandidate[] }>(
+        mcpApp,
+        "zotero_app_list_workspaces",
+        {},
+      );
+      if (Array.isArray(res.workspaces)) {
+        setAvailableWorkspaces(res.workspaces);
+      }
+      if (res.activeWorkspace && res.activeWorkspace !== activeWorkspace) {
+        setActiveWorkspace(res.activeWorkspace);
+      }
+    } catch {
+      // Non-fatal
+    }
+  };
+
+  const handlePickWorkspaceNative = async () => {
+    try {
+      const res = await callJsonTool<{
+        cancelled: boolean;
+        activeWorkspace: string | null;
+        workspaces?: WorkspaceCandidate[];
+      }>(mcpApp, "zotero_app_pick_workspace", {});
+      if (!res.cancelled && res.activeWorkspace) {
+        setActiveWorkspace(res.activeWorkspace);
+        if (Array.isArray(res.workspaces)) setAvailableWorkspaces(res.workspaces);
+        if (activeItem) refreshProjectNotes(res.activeWorkspace, activeItem);
+        showToast("已绑定所选实验项目目录");
+      }
+    } catch (err) {
+      showToast(`打开文件夹选择器失败: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const handleBindCurrentChatWorkspace = async () => {
+    const itemHint = activeItem ? `（保持当前论文 item_key=${activeItem.key}, page=${currentPage}）` : "";
+    try {
+      await mcpApp.sendMessage({
+        role: "user",
+        content: [
+          {
+            type: "text",
+            text: `请立即调用 zotero_open_reader，传入当前对话所在的 workspace_dir 将 Zotero Reader 自动绑定到当前项目${itemHint}。`,
+          },
+        ],
+      });
+      showToast("正在自动绑定当前对话项目...");
+    } catch (err) {
+      showToast(`自动绑定失败: ${err instanceof Error ? err.message : String(err)}`);
     }
   };
 
@@ -454,6 +549,7 @@ function ZoteroReaderApp() {
         libraryDrawerOpen={libraryDrawerOpen}
         notesDrawerOpen={notesDrawerOpen}
         activeWorkspace={activeWorkspace}
+        availableWorkspaces={availableWorkspaces}
         canSendMessage={canSendMessage}
         onToggleLibraryDrawer={() => setLibraryDrawerOpen((v) => !v)}
         onToggleNotesDrawer={() => {
@@ -497,8 +593,11 @@ function ZoteroReaderApp() {
           setActiveWorkspace(ws);
           persistState({ activeWorkspace: ws });
           if (activeItem) refreshProjectNotes(ws, activeItem);
-          showToast("已绑定实验项目目录");
+          showToast("已切换实验项目目录");
         }}
+        onPickWorkspaceNative={handlePickWorkspaceNative}
+        onBindCurrentChatWorkspace={handleBindCurrentChatWorkspace}
+        onRefreshWorkspaces={handleRefreshWorkspaces}
       />
 
       <div class="reader-body">
@@ -532,6 +631,7 @@ function ZoteroReaderApp() {
               annotations={activeItem.annotations ?? []}
               attachmentLabel={currentAttachmentLabel}
               attachmentKey={activeAttachmentKey}
+              activeSelection={selection}
               onCurrentPageChange={setCurrentPage}
               onTextSelected={(p) =>
                 setSelection({
@@ -540,6 +640,7 @@ function ZoteroReaderApp() {
                   attachmentLabel: currentAttachmentLabel,
                   attachmentKey: activeAttachmentKey,
                   text: p.text,
+                  highlightRects: p.highlightRects,
                   x: p.x,
                   y: p.y,
                 })
@@ -568,7 +669,10 @@ function ZoteroReaderApp() {
             notes={projectNotes}
             loading={notesLoading}
             canUpdateContext={canUpdateContext}
+            canSendMessage={canSendMessage}
             onRefresh={() => refreshProjectNotes(activeWorkspace, activeItem)}
+            onPickWorkspaceNative={handlePickWorkspaceNative}
+            onBindCurrentChatWorkspace={handleBindCurrentChatWorkspace}
             onOpenMarkdownFile={handleOpenMarkdownFile}
             onJumpToAnchor={handleJumpToAnchor}
             onAttachArchivedQA={handleAttachArchivedQA}
@@ -585,7 +689,7 @@ function ZoteroReaderApp() {
           canSendMessage={canSendMessage}
           onAttachContext={handleAttachContext}
           onQuickAction={handleQuickAction}
-          onClose={() => setSelection(null)}
+          onClose={clearSelection}
         />
       )}
 

@@ -24,7 +24,11 @@ export function SelectionPopover({
   const top = Math.max(48, Math.min(selection.y, window.innerHeight - 220));
 
   return (
-    <div class="selection-popover" style={{ left: `${left}px`, top: `${top}px` }}>
+    <div
+      class="selection-popover"
+      style={{ left: `${left}px`, top: `${top}px` }}
+      onMouseDown={(e) => e.stopPropagation()}
+    >
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
         <span style={{ fontWeight: 600, fontSize: "12px" }}>
           {selection.kind === "crop" ? "框选区域" : "已选原文"} · {item.citekey || item.key} {anchorLabel}

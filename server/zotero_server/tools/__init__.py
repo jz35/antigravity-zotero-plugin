@@ -37,6 +37,8 @@ _TOOL_ORDER = [
     "zotero_app_save_state",
     "zotero_app_browse",
     "zotero_app_get_crop_preview",
+    "zotero_app_list_workspaces",
+    "zotero_app_pick_workspace",
 ]
 
 TOOLS: list[dict[str, Any]] = [_ALL_DEFS[name] for name in _TOOL_ORDER]

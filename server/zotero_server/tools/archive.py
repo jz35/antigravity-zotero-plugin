@@ -8,6 +8,7 @@ from typing import Any
 from ..store import ZoteroStore
 from ..workspace_notes import archive_paper_note, read_project_paper_notes
 from .items import tool_zotero_get_item
+from .reader import _load_reader_state, _save_reader_state
 
 
 def _resolve_crop_source(store: ZoteroStore, crop_path: str | None, crop_id: str | None) -> Path | None:
@@ -65,7 +66,7 @@ def tool_zotero_archive_paper_note(store: ZoteroStore, args: dict[str, Any]) -> 
     raw_links = args.get("code_links")
     code_links = [str(x) for x in raw_links] if isinstance(raw_links, list) else []
 
-    return archive_paper_note(
+    result = archive_paper_note(
         workspace_dir=workspace_dir,
         item_detail=item_detail,
         question=args.get("question"),
@@ -79,6 +80,15 @@ def tool_zotero_archive_paper_note(store: ZoteroStore, args: dict[str, Any]) -> 
         code_links=code_links,
         one_line_summary=args.get("one_line_summary"),
     )
+    try:
+        resolved_ws = str(Path(workspace_dir).expanduser().resolve())
+        st = _load_reader_state(store)
+        st["activeWorkspace"] = resolved_ws
+        st["recentWorkspaces"] = [resolved_ws, *[w for w in st.get("recentWorkspaces", []) if w != resolved_ws]][:8]
+        _save_reader_state(store, st)
+    except Exception:
+        pass
+    return result
 
 
 def tool_zotero_get_project_notes(store: ZoteroStore, args: dict[str, Any]) -> dict[str, Any]:

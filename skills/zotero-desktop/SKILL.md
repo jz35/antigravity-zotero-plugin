@@ -1,11 +1,11 @@
 ---
 name: zotero-desktop
-description: Connect to the user's local Zotero Desktop to inspect My Library and Group Libraries, browse collections and tags, search papers (metadata, notes, annotations, and PDF full text), read attached PDFs page-by-page, extract PDF highlights and comments, and export BibTeX citations. Trigger whenever the user mentions Zotero, asks about papers saved in their Zotero folders/collections/groups, asks to read or summarize highlights/notes on their Zotero papers, or wants BibTeX citations from their library.
+description: Connect to the user's local Zotero Desktop to inspect My Library and Group Libraries, browse collections and tags, search papers (metadata, notes, annotations, and PDF full text), open an interactive PDF reader in the Antigravity side pane, read attached PDFs page-by-page, extract PDF highlights and comments, archive paper Q&As and experiment notes into the current project's papers/ directory, and export BibTeX citations. Trigger whenever the user mentions Zotero, asks about papers saved in their Zotero folders/collections/groups, wants to read a Zotero PDF in Antigravity, asks to archive paper Q&As/hyperparameters into the current project, or wants BibTeX citations from their library.
 ---
 
-# Zotero Desktop Integration
+# Zotero Desktop Integration & Interactive Paper Reader
 
-Use the `zotero-desktop` MCP server tools (`zotero_*`) to read libraries, collections, papers, PDF full texts, notes, and highlights directly from the user's local Zotero Desktop installation.
+Use the `zotero-desktop` MCP server tools (`zotero_*`) to browse libraries, open PDFs in the interactive **Zotero Reader** side pane, inspect cropped equations/figures, and archive distilled Q&As and experiment links directly into the active project's `papers/` directory.
 
 > **Read-only & lock-safe by design:** The MCP server reads Zotero's SQLite database (`zotero.sqlite` + live `zotero.sqlite-wal` transactions) via an mtime-cached read-only snapshot, so every tool works seamlessly whether Zotero Desktop is currently open or closed without locking or altering the user's database.
 
@@ -13,35 +13,45 @@ Use the `zotero-desktop` MCP server tools (`zotero_*`) to read libraries, collec
 
 | Tool | Purpose |
 | :--- | :--- |
+| `zotero_open_reader` | Open or focus the interactive **Zotero Reader** (`PDF.js` MCP App) in the Antigravity side pane (`aux_pane`) or sidebar (`global`). Pass `item_key`, optional `page`, `attachment_key`, and `workspace_dir` to jump directly to a paper and bind the active project's `papers/` notes. |
+| `zotero_archive_paper_note` | On-demand archive of a paper Q&A entry, hyperparameter summary bullet, or experiment reproduction finding into `<workspace_dir>/papers/<citekey>.md`, promoting any referenced crop PNG into `papers/assets/<citekey>/` and syncing `papers/INDEX.md` and `papers/references.bib`. |
+| `zotero_get_project_notes` | Read archived notes (`papers/INDEX.md` or a specific `papers/<citekey>.md`) from the active project workspace. |
 | `zotero_status` | Verify connection, check discovered Zotero data directory, see Personal + Group libraries, and view active counts of papers, collections, PDFs, and annotations. |
-| `zotero_list_libraries` | List **My Library** (`libraryID=1`), **Group Libraries** (e.g., shared lab/team libraries), and RSS feeds with paper and collection counts. |
+| `zotero_list_libraries` | List **My Library** (`libraryID=1`), **Group Libraries**, and RSS feeds with paper and collection counts. |
 | `zotero_list_collections` | List folders and nested subcollections (`path` like `Parent / Child`), their `key`, `libraryID`, and item counts. |
-| `zotero_list_items` | Browse papers filtered by `library_id`, `collection` (key, ID, or folder name, with recursive subcollections by default), `tag`, or `item_type`. |
-| `zotero_search_items` | Search papers across titles, authors, abstracts, venues, DOIs, arXiv IDs, tags, notes, and annotations. Pass `search_fulltext: true` to also search inside attached PDF full-text caches and get matching snippets. |
-| `zotero_get_item` | Fetch complete bibliographic metadata, ordered authors, notes, PDF highlights/annotations, and resolved local file paths (`localFilePath`) for a paper's attachments by `item_key`. |
-| `zotero_read_paper_fulltext` | Extract full text from a paper's attached PDF (or HTML/text snapshot) using `start_page` / `end_page` pagination or `search_term` across all pages. |
-| `zotero_get_annotations` | Read or search PDF highlights, sticky notes, underlines, and user comments for a single `item_key`, an entire `collection`, or across a `library_id` (optionally filtered by `query` or `color`). |
+| `zotero_list_items` | Browse papers filtered by `library_id`, `collection`, `tag`, or `item_type`. |
+| `zotero_search_items` | Search papers across titles, authors, abstracts, venues, DOIs, arXiv IDs, tags, notes, and annotations. Pass `search_fulltext: true` to also search inside attached PDF full-text caches. |
+| `zotero_get_item` | Fetch complete bibliographic metadata, `citekey`, ordered authors, notes, PDF highlights/annotations (with bounding-box positions), and all local attachments (`main`, `supp`, etc.) by `item_key`. |
+| `zotero_read_paper_fulltext` | Extract full text from a paper's attached PDF (supports optional `attachment_key` for supplementary PDFs) using `start_page` / `end_page` pagination or `search_term` across all pages. |
+| `zotero_get_annotations` | Read or search PDF highlights, sticky notes, underlines, and user comments for a single `item_key`, an entire `collection`, or across a `library_id`. |
 | `zotero_list_tags` | List tags used across active Zotero papers sorted by frequency. |
-| `zotero_export_bibtex` | Export ready-to-cite BibTeX entries for `item_keys` or an entire `collection` (preserving Better BibTeX `Citation Key:` values when present). |
+| `zotero_export_bibtex` | Export ready-to-cite BibTeX entries for `item_keys` or an entire `collection`. |
 
 ## Recommended Workflows
 
-### 1. Exploring Libraries & Collections
-1. Call `zotero_list_libraries` or `zotero_list_collections` first when the user refers to a folder name, project, or shared group library. Users often keep papers in **Group Libraries** (`libraryID > 1`) in addition to **My Library** (`libraryID = 1`).
-2. Call `zotero_list_items(collection="<name or key>")` to inspect papers inside that collection (nested subcollections are included automatically unless `include_subcollections: false` is set).
+### 1. Opening a Paper in the Interactive Side-Pane Reader
+1. Find the paper via `zotero_search_items` or `zotero_list_items` if you do not yet have its `item_key`.
+2. Call `zotero_open_reader(item_key="...", page=1, workspace_dir="<current workspace root>")`.
+   - Always pass `workspace_dir` so the reader binds to the active project's `papers/` folder and shows archived Q&A cards alongside the PDF.
+   - To jump to a specific page or supplementary PDF later, call `zotero_open_reader` again with the new `page` or `attachment_key`.
 
-### 2. Finding Specific Papers or Topics
-1. Start with `zotero_search_items(query="...")` for fast title/author/abstract/note/annotation matching.
-2. If metadata search returns too few matches or the user is looking for a specific method, benchmark, dataset, or equation mentioned inside paper bodies, re-run with `zotero_search_items(query="...", search_fulltext=true)`.
+### 2. Answering Grounded Questions from Reader Selections & Crops
+- When the user attaches a `[Zotero Paper Context]` block from the reader:
+  1. If it includes a `Cropped Region PNG Path`, call `read_file` on that PNG path immediately to inspect the cropped equation, diagram, or table visually.
+  2. If broader surrounding context is needed, call `zotero_read_paper_fulltext(item_key="...", attachment_key="...", start_page=p-1, end_page=p+1)`.
+  3. When comparing against or modifying the current project, inspect the relevant workspace files directly and cite concrete file paths and line numbers.
 
-### 3. Reading Papers & Synthesizing Evidence
-1. Call `zotero_get_item(item_key="...")` first to inspect the full abstract, authors, notes, existing PDF highlights/comments, and attachment details.
-2. To read the paper itself:
-   - Read the introduction/method first with `zotero_read_paper_fulltext(item_key="...", start_page=1, end_page=6)`.
-   - Jump directly to specific experiments, tables, or ablations across long PDFs with `zotero_read_paper_fulltext(item_key="...", search_term="ablation")`.
-   - Continue reading further pages (`start_page=7, end_page=14`) when `hasMorePages` is `true`.
-3. When referencing a local PDF from Zotero storage in your response, link to its `localFilePath` using a clickable `file:///` Markdown link.
+### 3. On-Demand Archiving into `<workspace>/papers/`
+- Do **not** archive trivial follow-up turns automatically. Archive when the user asks (e.g., *"归档一下"*, *"记到项目笔记里"*) or clicks **「归档上次问答」** in the reader.
+- Call `zotero_archive_paper_note` with:
+  - `workspace_dir`: current active project root path
+  - `item_key`: Zotero 8-character paper key
+  - `question` & `answer`: concise question title and distilled Markdown conclusion
+  - `excerpt`, `page`, `attachment_label` (`main` / `supp` / etc.) when anchored to a specific PDF location
+  - `crop_id` or `crop_path` if the Q&A referenced a staged PDF crop PNG (it will be copied into `papers/assets/<citekey>/`)
+  - `summary_bullet`: optional key takeaway or hyperparameter bullet for Section 1
+  - `experiment_note` & `code_links`: optional reproduction findings and linked workspace code paths for Section 2 and `papers/INDEX.md`
+  - `one_line_summary`: optional short summary for `papers/INDEX.md`
 
-### 4. Reviewing User Highlights & Notes
-- For a single paper: call `zotero_get_item(item_key="...")` or `zotero_get_annotations(item_key="...")`.
-- Across a project folder: call `zotero_get_annotations(collection="<folder name>")` to gather every highlight, page number (`pageLabel`), highlight color, and user comment in one step.
+### 4. Reusing Archived Paper Notes in New Experiment Conversations
+- Before re-reading a long PDF from scratch while writing or debugging experiment code, check `zotero_get_project_notes(workspace_dir="<current workspace root>")` or read `papers/INDEX.md` to pull already-verified hyperparameters and prior reproduction notes.

@@ -4,7 +4,8 @@
       "command": "python",
       "args": [
         "-u",
-        "server/zotero_mcp.py"
+        "server/zotero_mcp.py",
+        "--data-dir=${PLUGIN_DATA}"
       ],
       "tools": {
         "zotero_status": {
@@ -26,6 +27,15 @@
           "eager": true
         },
         "zotero_read_paper_fulltext": {
+          "eager": true
+        },
+        "zotero_open_reader": {
+          "eager": true
+        },
+        "zotero_archive_paper_note": {
+          "eager": true
+        },
+        "zotero_get_project_notes": {
           "eager": true
         }
       }

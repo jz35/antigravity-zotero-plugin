@@ -19,8 +19,25 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Validate plugin JSON manifests
+      - name: Validate plugin JSON manifests and bundled reader HTML
         run: |
-          python -c "import json; json.load(open('plugin.json', encoding='utf-8')); json.load(open('mcp_config.json', encoding='utf-8'))"
+          python -c "import json, pathlib; json.load(open('plugin.json', encoding='utf-8')); json.load(open('mcp_config.json', encoding='utf-8')); p = pathlib.Path('server/zotero_server/assets/reader.html'); assert p.is_file() and 1000 < p.stat().st_size < 10*1024*1024, f'Unexpected reader.html size: {p.stat().st_size if p.exists() else 0}'"
       - name: Run MCP server unit tests
         run: python -m unittest discover -s tests -v
+
+  ui-build-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: ui/package-lock.json
+      - name: Install UI dependencies
+        working-directory: ui
+        run: npm ci
+      - name: Typecheck and build singlefile reader bundle
+        working-directory: ui
+        run: npm run typecheck && npm run build

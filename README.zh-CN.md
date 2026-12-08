@@ -28,10 +28,10 @@
 
 - 🔒 **纯本地只读，隐私安全** — 不上传任何文献数据，不需要配置 Zotero Web API Key，也绝不修改你的 `zotero.sqlite`。
 - ⚡ **Zotero 开着或关着都能用** — 采用带 `mtime` 缓存的 WAL 安全只读快照（同步读取 `zotero.sqlite` 与 `zotero.sqlite-wal`），即使 Zotero 桌面端正处于运行独占锁状态，也能实时读取最新文献与批注。
+- 📖 **Antigravity 侧栏交互式原版 PDF 阅读器（v2.0 新增）** — 基于 MCP Apps (`ui://`) + 离线 `PDF.js` 直接在右侧辅助面板渲染原版 PDF，支持可折叠文库抽屉、多论文标签页、同条目多 PDF（正文/附录）切换、Zotero 原生高亮叠加、划词提问与**矩形框选公式/图表多模态提问**。
+- 🗂️ **实验项目 `papers/` 按需问答沉淀库（v2.0 新增）** — 精读提问与实验复现结论按需归档到当前实验项目的 `papers/<citekey>.md`（三分区：超参速查 / 实验关联 / 问答归档），自动落盘框选截图到 `papers/assets/<citekey>/`，并同步维护 `papers/INDEX.md` 与 `papers/references.bib`；后续开新对话跑实验时自动优先复用已归档结论。
 - 📚 **个人库 + 群组库全覆盖** — 同时支持 **My Library**、同步的 **Group Libraries（群组文库）**、多级嵌套分类（`父目录 / 子目录`）、标签以及独立拖入的 PDF 附件，并自动过滤回收站中的条目。
-- 📄 **PDF 分页精读与全文检索** — 支持按页码范围（`start_page` / `end_page`）或跨页关键词（`search_term`）提取 PDF 原文，按优先级自动适配 `PyMuPDF` → `pypdf` → `pdftotext` → Zotero 内置 `.zotero-ft-cache`。
-- 🖍️ **高亮批注提取 & BibTeX 导出** — 完整读取 PDF 高亮文本、颜色、页码标签与笔记评论；导出规范 BibTeX（优先保留 Better BibTeX 的 `Citation Key:`）。
-- 🧩 **零强制第三方依赖** — 仅依赖 Python 3.10+ 标准库即可开箱运行，兼容 Windows、macOS 与 Linux。
+- 🧩 **零强制第三方依赖** — 已预构建离线单文件前端阅读器，终端用户安装后仅依赖 Python 3.10+ 标准库即可开箱运行（无需安装 Node.js 或 pip 包），兼容 Windows、macOS 与 Linux。
 
 ## 🏗️ 工作原理
 
@@ -81,6 +81,9 @@ pip install pymupdf   # 推荐：速度最快、分页与排版最准确
 
 | 工具名 | 功能说明 |
 | :--- | :--- |
+| `zotero_open_reader` | 在 Antigravity 右侧辅助面板（或全屏侧栏）打开交互式 PDF 阅读器，支持无参浏览文库或指定 `item_key` / `page` / `workspace_dir` 联动打开。 |
+| `zotero_archive_paper_note` | 按需将精读问答、超参速查或实验复现结论归档到当前项目的 `papers/<citekey>.md`，自动迁入截图并同步更新 `papers/INDEX.md` 与 `papers/references.bib`。 |
+| `zotero_get_project_notes` | 读取当前实验项目 `papers/` 中已归档的单篇论文笔记或总表 `INDEX.md`。 |
 | `zotero_status` | 检查连接状态、自动发现的数据目录、Zotero 版本、文库列表及文献/附件/批注统计。 |
 | `zotero_list_libraries` | 列出 **My Library**、所有 **Group Libraries** 与 RSS Feeds 及其文献与分类数量。 |
 | `zotero_list_collections` | 列出所有分类目录与多级子目录的完整层级路径（`path`）和条目数。 |

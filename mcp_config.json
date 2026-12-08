@@ -1,0 +1,34 @@
+{
+  "mcpServers": {
+    "zotero-desktop": {
+      "command": "python",
+      "args": [
+        "-u",
+        "server/zotero_mcp.py"
+      ],
+      "tools": {
+        "zotero_status": {
+          "eager": true
+        },
+        "zotero_list_libraries": {
+          "eager": true
+        },
+        "zotero_list_collections": {
+          "eager": true
+        },
+        "zotero_list_items": {
+          "eager": true
+        },
+        "zotero_search_items": {
+          "eager": true
+        },
+        "zotero_get_item": {
+          "eager": true
+        },
+        "zotero_read_paper_fulltext": {
+          "eager": true
+        }
+      }
+    }
+  }
+}

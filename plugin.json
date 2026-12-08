@@ -1,0 +1,18 @@
+{
+  "name": "zotero",
+  "displayName": "Zotero Desktop",
+  "version": "1.0.0",
+  "description": "Connect to your local Zotero Desktop to browse personal and group libraries, collections, tags, PDF full texts, notes, highlights, and BibTeX citations.",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "jz35",
+    "url": "https://github.com/jz35"
+  },
+  "homepage": "https://github.com/jz35/antigravity-zotero-plugin",
+  "repository": "https://github.com/jz35/antigravity-zotero-plugin",
+  "suggestedPrompts": [
+    "List my Zotero libraries and collections and summarize the papers in each folder",
+    "Search my Zotero library for papers on a specific topic and compare their key methods",
+    "Summarize my PDF highlights and notes across recent papers in Zotero"
+  ]
+}

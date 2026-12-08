@@ -1,8 +1,8 @@
 {
   "name": "zotero",
   "displayName": "Zotero Desktop",
-  "version": "1.0.0",
-  "description": "Connect to your local Zotero Desktop to browse personal and group libraries, collections, tags, PDF full texts, notes, highlights, and BibTeX citations.",
+  "version": "2.0.0",
+  "description": "Connect Antigravity to your local Zotero Desktop: browse libraries, read original PDFs in an interactive side-pane reader with text selection and formula cropping, and archive Q&As and experiment links into your project's papers/ knowledge base.",
   "logo": "assets/logo.svg",
   "author": {
     "name": "jz35",
@@ -11,8 +11,8 @@
   "homepage": "https://github.com/jz35/antigravity-zotero-plugin",
   "repository": "https://github.com/jz35/antigravity-zotero-plugin",
   "suggestedPrompts": [
-    "List my Zotero libraries and collections and summarize the papers in each folder",
-    "Search my Zotero library for papers on a specific topic and compare their key methods",
-    "Summarize my PDF highlights and notes across recent papers in Zotero"
+    "Open my Zotero library in the interactive PDF reader and bind it to this project",
+    "Search my Zotero library for papers on this project's topic and compare their methods with our code",
+    "Archive our paper Q&A and extracted hyperparameters into this project's papers/ notes"
   ]
 }

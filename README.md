@@ -28,10 +28,10 @@
 
 - 🔒 **100% Local & Read-Only** — Never uploads your library, never requires a Zotero Web API key, and never modifies `zotero.sqlite`.
 - ⚡ **Works Whether Zotero Is Open or Closed** — Uses an `mtime`-cached, WAL-aware read-only snapshot (`zotero.sqlite` + `zotero.sqlite-wal`) so queries succeed even while Zotero Desktop holds an exclusive lock.
+- 📖 **Interactive Side-Pane PDF Reader (New in v2.0)** — Renders original PDFs inside Antigravity's Auxiliary Pane via MCP Apps (`ui://`) and offline `PDF.js`, featuring a collapsible library drawer, multi-paper tabs, main/supplementary PDF switching, read-only Zotero highlight overlays, text selection, and **rectangle cropping for multimodal equation/figure Q&A**.
+- 🗂️ **Project-Scoped `papers/` Knowledge Base (New in v2.0)** — Archive distilled Q&As, hyperparameters, cropped figures, and experiment reproduction records on demand into `<workspace>/papers/<citekey>.md`, with automatic `papers/INDEX.md` and `papers/references.bib` sync and built-in click-to-jump note replay.
 - 📚 **Personal + Group Libraries** — Supports **My Library**, synced **Group Libraries**, nested collections (`Parent / Child`), tags, and standalone PDF attachments.
-- 📄 **Full-Text PDF Reading & Search** — Extracts text page by page (`start_page` / `end_page`) or searches across all pages (`search_term`), backed by `PyMuPDF`, `pypdf`, `pdftotext`, and Zotero's own `.zotero-ft-cache`.
-- 🖍️ **Highlights, Sticky Notes & BibTeX** — Reads PDF highlights, colors, page labels, and your comments; exports clean BibTeX (preserving Better BibTeX `Citation Key:` when present).
-- 🧩 **Zero Mandatory Dependencies** — Runs on Python 3.10+ standard library out of the box across Windows, macOS, and Linux.
+- 🧩 **Zero Mandatory Runtime Dependencies** — Ships with a prebuilt single-file offline reader bundle; runs on Python 3.10+ standard library across Windows, macOS, and Linux with no Node.js or pip packages required at install time.
 
 ## 🏗️ How It Works
 
@@ -81,6 +81,9 @@ pip install pymupdf   # Recommended (fastest, cleanest page numbers)
 
 | Tool | Description |
 | :--- | :--- |
+| `zotero_open_reader` | Open the interactive **Zotero Reader** (`PDF.js` MCP App) in Antigravity's side pane or sidebar, optionally jumping to `item_key`, `page`, and binding `workspace_dir`. |
+| `zotero_archive_paper_note` | Archive a paper Q&A, hyperparameter takeaway, or experiment reproduction finding into `<workspace>/papers/<citekey>.md`, promoting crop PNGs to `papers/assets/` and syncing `INDEX.md` + `references.bib`. |
+| `zotero_get_project_notes` | Read archived project paper notes (`papers/INDEX.md` or a specific `<citekey>.md`) from the active workspace. |
 | `zotero_status` | Verify connection, discovered data directory, Zotero version, active libraries, and item counts. |
 | `zotero_list_libraries` | List **My Library**, **Group Libraries**, and RSS feeds with paper and collection counts. |
 | `zotero_list_collections` | List folders and nested subcollections with full hierarchical `path` and item counts. |

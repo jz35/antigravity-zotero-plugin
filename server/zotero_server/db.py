@@ -2,9 +2,73 @@
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 from typing import Any
+
+
+def table_has_column(conn: sqlite3.Connection, table_name: str, column_name: str) -> bool:
+    """Return True if the given SQLite table contains the named column."""
+    cur = conn.cursor()
+    cur.execute(f"PRAGMA table_info({table_name})")
+    return any(row["name"] == column_name for row in cur.fetchall())
+
+
+def parse_annotation_position(raw: str | None) -> dict[str, Any] | None:
+    """Safely parse Zotero's itemAnnotations.position JSON payload."""
+    if not raw or not isinstance(raw, str):
+        return None
+    try:
+        parsed = json.loads(raw)
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    page_index = parsed.get("pageIndex")
+    rects = parsed.get("rects")
+    out: dict[str, Any] = {}
+    if isinstance(page_index, int):
+        out["pageIndex"] = page_index
+    if isinstance(rects, list):
+        clean_rects: list[list[float]] = []
+        for r in rects:
+            if isinstance(r, list) and len(r) == 4 and all(isinstance(v, (int, float)) for v in r):
+                clean_rects.append([float(v) for v in r])
+        if clean_rects:
+            out["rects"] = clean_rects
+    return out or None
+
+
+def assign_attachment_labels(attachments: list[dict[str, Any]]) -> None:
+    """Assign short, stable labels ('main', 'supp', 'appendix', 'pdf2', ...) to PDF attachments."""
+    used: set[str] = set()
+    pdf_index = 0
+    for att in attachments:
+        is_pdf = att.get("contentType") == "application/pdf" or str(att.get("filename") or "").lower().endswith(".pdf")
+        if not is_pdf:
+            att.setdefault("label", "file")
+            continue
+        fname = str(att.get("filename") or "").lower()
+        if pdf_index == 0 and not any(k in fname for k in ("supp", "appendix", "si_", "_si", "supplementary")):
+            base = "main"
+        elif any(k in fname for k in ("supp", "supplementary")):
+            base = "supp"
+        elif "appendix" in fname:
+            base = "appendix"
+        elif pdf_index == 0:
+            base = "main"
+        else:
+            base = f"pdf{pdf_index + 1}"
+        pdf_index += 1
+
+        label = base
+        counter = 2
+        while label in used:
+            label = f"{base}{counter}"
+            counter += 1
+        used.add(label)
+        att["label"] = label
 
 
 def get_library_names(conn: sqlite3.Connection) -> dict[int, dict[str, Any]]:

@@ -18,17 +18,20 @@ BIB_TYPE_MAP = {
 _STOP_WORDS = {"with", "from", "that", "this", "into", "towards", "toward", "using", "based"}
 
 
-def make_bibtex_entry(item: dict[str, Any], used_keys: set[str]) -> str:
-    fields = item.get("allFields") or {}
-    itype = item.get("itemType", "misc")
-    bib_type = BIB_TYPE_MAP.get(itype, "misc")
+def sanitize_citekey(raw: str) -> str:
+    """Normalize a citation key so it is safe for both BibTeX and filenames."""
+    cleaned = re.sub(r"[^a-zA-Z0-9._-]+", "_", raw.strip()).strip("._-")
+    return cleaned or "paper"
 
-    # Prefer Better BibTeX citation key in Extra if present
+
+def get_or_make_citekey(item: dict[str, Any], used_keys: set[str] | None = None) -> str:
+    """Return Better BibTeX Citation Key if present, else generate author+year+word key."""
+    fields = item.get("allFields") or {}
     cite_key: str | None = None
     extra = fields.get("extra", "")
     m = re.search(r"Citation Key:\s*([^\s\n]+)", extra)
     if m:
-        cite_key = m.group(1).strip()
+        cite_key = sanitize_citekey(m.group(1))
 
     if not cite_key:
         creators = item.get("creatorsDetailed") or []
@@ -36,17 +39,31 @@ def make_bibtex_entry(item: dict[str, Any], used_keys: set[str]) -> str:
         if creators:
             raw_last = creators[0].get("lastName") or creators[0].get("name") or "anon"
             first_last = re.sub(r"[^a-zA-Z0-9]", "", raw_last).lower() or "paper"
+        elif item.get("authors"):
+            raw_author = str(item["authors"][0]).strip()
+            last_part = raw_author.split()[-1] if raw_author else "anon"
+            first_last = re.sub(r"[^a-zA-Z0-9]", "", last_part).lower() or "paper"
         year = item.get("year") or "nd"
         words = re.findall(r"[a-zA-Z0-9]{4,}", item.get("title") or "")
         first_word = next((w.lower() for w in words if w.lower() not in _STOP_WORDS), "work")
         cite_key = f"{first_last}{year}{first_word}"
 
-    base_key = cite_key
-    suffix = ord("a")
-    while cite_key in used_keys:
-        cite_key = f"{base_key}{chr(suffix)}"
-        suffix += 1
-    used_keys.add(cite_key)
+    if used_keys is not None:
+        base_key = cite_key
+        suffix = ord("a")
+        while cite_key in used_keys:
+            cite_key = f"{base_key}{chr(suffix)}"
+            suffix += 1
+        used_keys.add(cite_key)
+
+    return cite_key
+
+
+def make_bibtex_entry(item: dict[str, Any], used_keys: set[str]) -> str:
+    fields = item.get("allFields") or {}
+    itype = item.get("itemType", "misc")
+    bib_type = BIB_TYPE_MAP.get(itype, "misc")
+    cite_key = get_or_make_citekey(item, used_keys)
 
     def esc(v: str) -> str:
         return v.replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}")

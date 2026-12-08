@@ -13,8 +13,14 @@ if SERVER_DIR not in sys.path:
     sys.path.insert(0, SERVER_DIR)
 
 from test_server import build_mock_zotero_dir  # noqa: E402
-from zotero_server.bibtex import make_bibtex_entry  # noqa: E402
-from zotero_server.db import extract_year, resolve_collection_ids  # noqa: E402
+from zotero_server.bibtex import get_or_make_citekey, make_bibtex_entry  # noqa: E402
+from zotero_server.constants import READER_MIME_TYPE, READER_RESOURCE_URI  # noqa: E402
+from zotero_server.db import (  # noqa: E402
+    assign_attachment_labels,
+    extract_year,
+    parse_annotation_position,
+    resolve_collection_ids,
+)
 from zotero_server.rpc import handle_rpc  # noqa: E402
 from zotero_server.store import ZoteroStore  # noqa: E402
 from zotero_server.text import strip_html  # noqa: E402
@@ -76,8 +82,45 @@ class ZoteroServerUnitTests(unittest.TestCase):
 
                 unknown = handle_rpc({"jsonrpc": "2.0", "id": 100, "method": "tools/call", "params": {"name": "nope"}}, store)
                 self.assertEqual(unknown["error"]["code"], -32602)
+
+                init = handle_rpc({"jsonrpc": "2.0", "id": 101, "method": "initialize", "params": {}}, store)
+                self.assertIn("resources", init["result"]["capabilities"])
+
+                res_list = handle_rpc({"jsonrpc": "2.0", "id": 102, "method": "resources/list"}, store)
+                uris = [r["uri"] for r in res_list["result"]["resources"]]
+                self.assertIn(READER_RESOURCE_URI, uris)
+
+                res_read = handle_rpc(
+                    {"jsonrpc": "2.0", "id": 103, "method": "resources/read", "params": {"uri": READER_RESOURCE_URI}},
+                    store,
+                )
+                self.assertEqual(res_read["result"]["contents"][0]["mimeType"], READER_MIME_TYPE)
+                self.assertIn("<html", res_read["result"]["contents"][0]["text"].lower())
             finally:
                 store.close()
+
+    def test_annotation_position_and_attachment_labels(self) -> None:
+        pos = parse_annotation_position('{"pageIndex": 2, "rects": [[10, 20, 300, 40]]}')
+        self.assertEqual(pos, {"pageIndex": 2, "rects": [[10.0, 20.0, 300.0, 40.0]]})
+        self.assertIsNone(parse_annotation_position("not-json"))
+
+        atts = [
+            {"contentType": "application/pdf", "filename": "Vaswani_2017_Attention.pdf"},
+            {"contentType": "application/pdf", "filename": "Supplementary_Material.pdf"},
+            {"contentType": "application/pdf", "filename": "Appendix_Proofs.pdf"},
+        ]
+        assign_attachment_labels(atts)
+        self.assertEqual([a["label"] for a in atts], ["main", "supp", "appendix"])
+
+        ck = get_or_make_citekey(
+            {
+                "title": "Attention Is All You Need",
+                "year": "2017",
+                "authors": ["Ashish Vaswani"],
+                "allFields": {},
+            }
+        )
+        self.assertEqual(ck, "vaswani2017attention")
 
 
 if __name__ == "__main__":

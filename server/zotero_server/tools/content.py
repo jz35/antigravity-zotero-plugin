@@ -22,6 +22,7 @@ def tool_zotero_read_paper_fulltext(store: ZoteroStore, args: dict[str, Any]) ->
     item_key = str(args.get("item_key", "")).strip()
     if not item_key:
         raise ValueError("Parameter 'item_key' is required.")
+    attachment_key = str(args.get("attachment_key", "")).strip().upper() or None
     library_id = args.get("library_id")
     start_page = max(1, int(args.get("start_page", 1)))
     end_page = max(start_page, int(args.get("end_page", start_page + 9)))
@@ -80,6 +81,8 @@ def tool_zotero_read_paper_fulltext(store: ZoteroStore, args: dict[str, Any]) ->
     chosen_ft: Path | None = None
 
     for r in att_rows:
+        if attachment_key and str(r["key"]).upper() != attachment_key:
+            continue
         f_path = store.resolve_attachment_path(r["key"], r["linkMode"], r["path"])
         ft_path = store.get_ft_cache_path(r["key"])
         if (f_path and f_path.is_file()) or ft_path:
@@ -361,6 +364,10 @@ TOOL_DEFS: dict[str, dict[str, Any]] = {
                 "item_key": {
                     "type": "string",
                     "description": "8-character Zotero paper item key (or attachment item key).",
+                },
+                "attachment_key": {
+                    "type": "string",
+                    "description": "Optional 8-character attachment key when a paper has multiple PDFs (e.g., main paper vs supplementary).",
                 },
                 "library_id": {
                     "type": "integer",

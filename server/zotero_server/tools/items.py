@@ -5,12 +5,16 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from ..bibtex import get_or_make_citekey
 from ..constants import ANNOTATION_TYPE_MAP, LINK_MODE_MAP
 from ..db import (
+    assign_attachment_labels,
     find_item_row,
     get_collections_map,
     hydrate_items,
+    parse_annotation_position,
     resolve_collection_ids,
+    table_has_column,
     top_level_where_sql,
 )
 from ..store import ZoteroStore
@@ -355,6 +359,7 @@ def tool_zotero_get_item(store: ZoteroStore, args: dict[str, Any]) -> dict[str, 
         if not hydrated:
             raise ValueError(f"Could not load metadata for item '{item_key}'.")
         detail = hydrated[0]
+        detail["citekey"] = get_or_make_citekey(detail)
 
         cur = conn.cursor()
         # Attachments (either self if attachment, or children)
@@ -365,7 +370,7 @@ def tool_zotero_get_item(store: ZoteroStore, args: dict[str, Any]) -> dict[str, 
             JOIN items att_i ON ia.itemID = att_i.itemID
             WHERE (ia.parentItemID = ? OR ia.itemID = ?)
               AND att_i.itemID NOT IN (SELECT itemID FROM deletedItems)
-            ORDER BY CASE WHEN ia.contentType = 'application/pdf' THEN 0 ELSE 1 END, att_i.itemID
+            ORDER BY CASE WHEN ia.contentType = 'application/pdf' OR LOWER(COALESCE(ia.path, '')) LIKE '%.pdf' THEN 0 ELSE 1 END, att_i.itemID
             """,
             (iid, iid),
         )
@@ -375,11 +380,15 @@ def tool_zotero_get_item(store: ZoteroStore, args: dict[str, Any]) -> dict[str, 
             att_ids.append(r["itemID"])
             resolved = store.resolve_attachment_path(r["key"], r["linkMode"], r["path"])
             ft_cache = store.get_ft_cache_path(r["key"])
+            raw_path = r["path"] or ""
+            fallback_name = raw_path.replace("storage:", "").replace("attachments:", "").strip()
+            filename = resolved.name if resolved else (fallback_name.split("/")[-1].split("\\")[-1] if fallback_name else None)
             attachments.append(
                 {
                     "attachmentKey": r["key"],
                     "linkMode": LINK_MODE_MAP.get(r["linkMode"], str(r["linkMode"])),
                     "contentType": r["contentType"],
+                    "filename": filename,
                     "rawPath": r["path"],
                     "localFilePath": str(resolved) if resolved else None,
                     "fileExists": resolved is not None and resolved.is_file(),
@@ -387,6 +396,7 @@ def tool_zotero_get_item(store: ZoteroStore, args: dict[str, Any]) -> dict[str, 
                     "hasFulltextCache": ft_cache is not None,
                 }
             )
+        assign_attachment_labels(attachments)
         detail["attachments"] = attachments
 
         # Notes
@@ -414,10 +424,12 @@ def tool_zotero_get_item(store: ZoteroStore, args: dict[str, Any]) -> dict[str, 
         # Annotations
         if include_annotations and att_ids:
             ph = ",".join("?" for _ in att_ids)
+            has_pos = table_has_column(conn, "itemAnnotations", "position")
+            pos_select = ", ann.position" if has_pos else ", NULL AS position"
             cur.execute(
                 f"""
                 SELECT ann_i.key AS annotationKey, att_i.key AS attachmentKey,
-                       ann.type, ann.authorName, ann.text, ann.comment, ann.color, ann.pageLabel, ann.sortIndex
+                       ann.type, ann.authorName, ann.text, ann.comment, ann.color, ann.pageLabel, ann.sortIndex{pos_select}
                 FROM itemAnnotations ann
                 JOIN items ann_i ON ann.itemID = ann_i.itemID
                 JOIN items att_i ON ann.parentItemID = att_i.itemID
@@ -437,6 +449,7 @@ def tool_zotero_get_item(store: ZoteroStore, args: dict[str, Any]) -> dict[str, 
                     "color": r["color"],
                     "pageLabel": r["pageLabel"],
                     "authorName": r["authorName"],
+                    "position": parse_annotation_position(r["position"]),
                 }
                 for r in cur.fetchall()
             ]

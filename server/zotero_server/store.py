@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import atexit
+import os
 import shutil
 import sqlite3
 import tempfile
@@ -15,12 +16,43 @@ from .config import discover_zotero_config
 class ZoteroStore:
     """Manages lock-safe read-only snapshots of Zotero's SQLite database and file resolution."""
 
-    def __init__(self, config: dict[str, Any] | None = None) -> None:
+    def __init__(
+        self,
+        config: dict[str, Any] | None = None,
+        plugin_data_dir: str | Path | None = None,
+    ) -> None:
         self._tmp_dir = Path(tempfile.mkdtemp(prefix="zotero_mcp_"))
         atexit.register(self._cleanup)
         self._cached_sig: tuple[Any, ...] | None = None
         self._snapshot_db: Path = self._tmp_dir / "zotero.sqlite"
         self._config: dict[str, Any] = config if config is not None else discover_zotero_config()
+        raw_data_dir = plugin_data_dir or os.environ.get("ZOTERO_PLUGIN_DATA_DIR")
+        if raw_data_dir:
+            self._plugin_data_dir: Path | None = Path(raw_data_dir).expanduser()
+        else:
+            self._plugin_data_dir = None
+
+    @property
+    def plugin_data_dir(self) -> Path:
+        if self._plugin_data_dir is None:
+            default_dir = Path.home() / ".gemini" / "antigravity" / "zotero_plugin_data"
+            try:
+                default_dir.mkdir(parents=True, exist_ok=True)
+                self._plugin_data_dir = default_dir
+            except OSError:
+                self._plugin_data_dir = self._tmp_dir / "plugin_data"
+        self._plugin_data_dir.mkdir(parents=True, exist_ok=True)
+        return self._plugin_data_dir
+
+    @property
+    def tmp_crops_dir(self) -> Path:
+        d = self.plugin_data_dir / "tmp_crops"
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    @property
+    def reader_state_path(self) -> Path:
+        return self.plugin_data_dir / "reader_state.json"
 
     def _cleanup(self) -> None:
         shutil.rmtree(self._tmp_dir, ignore_errors=True)

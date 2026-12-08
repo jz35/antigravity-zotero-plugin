@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 SERVER_NAME = "zotero-desktop"
-SERVER_VERSION = "1.0.0"
+SERVER_VERSION = "2.0.0"
+
+READER_RESOURCE_URI = "ui://zotero/reader.html"
+READER_MIME_TYPE = "text/html;profile=mcp-app"
 
 ANNOTATION_TYPE_MAP: dict[int | str, str] = {
     1: "highlight",

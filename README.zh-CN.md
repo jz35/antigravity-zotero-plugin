@@ -22,7 +22,27 @@
 
 ---
 
-**Zotero Desktop Plugin for Antigravity** 将 Google Antigravity 直接连接到你本机的 **Zotero Desktop** 文献库。无需云端 API Key、无需手动导出，即可浏览个人文库与群组文库、检索嵌套分类、搜索文献元数据与 PDF 全文、按页阅读论文原文、汇总你的 PDF 高亮与批注，并一键导出规范的 BibTeX 引用。
+**Zotero Desktop Plugin for Antigravity** 将 Google Antigravity 直接连接到你本机的 **Zotero Desktop** 文献库，打造 **All-in-Antigravity** 的科研阅读与实验闭环：在右侧辅助面板直接精读原版 PDF、划词或框选公式/架构图向 Agent 提问、按需将问答与实验复现记录沉淀到当前实验项目的 `papers/` 目录，让读论文与改代码跑实验在同一个工作台无缝衔接。
+
+## 🎬 效果演示与截图
+
+<p align="center">
+  <img src="assets/screenshots/demo-workflow.gif" alt="Zotero Paper Reader Workflow Demo" width="100%" />
+</p>
+
+<details open>
+<summary><strong>📸 核心界面高清截图（点击展开 / 收起）</strong></summary>
+
+| 可折叠 Zotero 文库抽屉 + 多论文标签页 + 原生高亮叠加 | 划词持久高亮 + 挂载输入框 & 实验向快捷提问 |
+| :---: | :---: |
+| <img src="assets/screenshots/reader-library-drawer.png" alt="Zotero Library Drawer and PDF Reader" width="100%" /> | <img src="assets/screenshots/reader-selection.png" alt="Persistent Text Selection and Quick Actions" width="100%" /> |
+
+<p align="center">
+  <strong>免输路径的项目切换器 + 右侧「本项目笔记」三分区归档回显（点击页码直跳原文）</strong><br/>
+  <img src="assets/screenshots/reader-project-notes.png" alt="Workspace Picker and Project Notes Drawer" width="92%" />
+</p>
+
+</details>
 
 ## ✨ 核心特性
 
@@ -33,14 +53,24 @@
 - 📚 **个人库 + 群组库全覆盖** — 同时支持 **My Library**、同步的 **Group Libraries（群组文库）**、多级嵌套分类（`父目录 / 子目录`）、标签以及独立拖入的 PDF 附件，并自动过滤回收站中的条目。
 - 🧩 **零强制第三方依赖** — 已预构建离线单文件前端阅读器，终端用户安装后仅依赖 Python 3.10+ 标准库即可开箱运行（无需安装 Node.js 或 pip 包），兼容 Windows、macOS 与 Linux。
 
-## 🏗️ 工作原理
+## 🏗️ 工作原理与实验项目目录
 
 ```mermaid
 flowchart LR
-    A["Antigravity Agent<br/>(Skill + 自然语言指令)"] <-->|"MCP Stdio 协议"| B["zotero_mcp.py<br/>(10 个 zotero_* 工具)"]
-    B -->|"自动发现配置"| C["profiles.ini / prefs.js<br/>(或 ZOTERO_DATA_DIR)"]
-    B -->|"WAL 安全只读快照"| D["zotero.sqlite + -wal"]
-    B -->|"读取 PDF / 全文缓存"| E["storage/&lt;KEY&gt;/ 与链接附件"]
+    Z["Zotero Desktop<br/>(zotero.sqlite + -wal + PDFs)"] -->|"只读安全快照"| M["zotero_mcp.py<br/>(MCP Server + ui:// App)"]
+    M <-->|"App-Only 分块流式读 PDF"| R["右侧 Aux Pane<br/>Zotero PDF Reader"]
+    R -->|"划词 / 框选公式截图<br/>updateModelContext / sendMessage"| A["左侧 Antigravity Agent<br/>(精读答疑 + 改代码跑实验)"]
+    A <-->|"按需归档 & 优先复用"| P["当前实验项目 papers/<br/>INDEX.md / references.bib / &lt;citekey&gt;.md"]
+```
+
+当你点击阅读器顶部的 **「归档上次问答」** 或在对话中说 *“归档一下”* 时，插件会在当前实验项目下按需维护以下结构（未归档的日常划词与临时截图存放在插件数据目录，不污染项目 Git）：
+
+```text
+<你的实验项目>/papers/
+├── INDEX.md                  # 本项目精读论文总表、一句话摘要与关联代码链接
+├── references.bib            # 自动同步的 BibTeX 引用库
+├── <citekey>.md              # 三分区笔记：超参速查 / 实验复现记录 / 带页码锚点的问答归档
+└── assets/<citekey>/*.png    # 归档问答时自动迁入的公式 / 图表框选截图
 ```
 
 ## 🚀 快速安装

@@ -22,7 +22,27 @@
 
 ---
 
-**Zotero Desktop Plugin for Antigravity** connects Google Antigravity directly to your local **Zotero Desktop** library. Browse personal and group libraries, inspect nested collections, search across paper metadata and full-text PDFs, read attached papers page by page, synthesize your PDF highlights and notes, and export ready-to-cite BibTeX—without cloud API keys or manual exports.
+**Zotero Desktop Plugin for Antigravity** connects Google Antigravity directly to your local **Zotero Desktop** library for an **All-in-Antigravity** research-to-experiment workflow: read original PDFs in the interactive side-pane reader, select text or crop equations/figures to ask the Agent alongside your codebase, and archive distilled Q&As and experiment findings on demand into your project's `papers/` knowledge base.
+
+## 🎬 Demo & Screenshots
+
+<p align="center">
+  <img src="assets/screenshots/demo-workflow.gif" alt="Zotero Paper Reader Workflow Demo" width="100%" />
+</p>
+
+<details open>
+<summary><strong>📸 High-DPI Feature Screenshots (Click to expand / collapse)</strong></summary>
+
+| Collapsible Zotero Library Drawer + Multi-Tabs + Native Highlights | Persistent Text Selection + Context Mount & Quick Actions |
+| :---: | :---: |
+| <img src="assets/screenshots/reader-library-drawer.png" alt="Zotero Library Drawer and PDF Reader" width="100%" /> | <img src="assets/screenshots/reader-selection.png" alt="Persistent Text Selection and Quick Actions" width="100%" /> |
+
+<p align="center">
+  <strong>Zero-Typing Project Switcher + Right "Project Notes" Drawer (Click-to-Jump Page Anchors)</strong><br/>
+  <img src="assets/screenshots/reader-project-notes.png" alt="Workspace Picker and Project Notes Drawer" width="92%" />
+</p>
+
+</details>
 
 ## ✨ Highlights
 
@@ -33,14 +53,24 @@
 - 📚 **Personal + Group Libraries** — Supports **My Library**, synced **Group Libraries**, nested collections (`Parent / Child`), tags, and standalone PDF attachments.
 - 🧩 **Zero Mandatory Runtime Dependencies** — Ships with a prebuilt single-file offline reader bundle; runs on Python 3.10+ standard library across Windows, macOS, and Linux with no Node.js or pip packages required at install time.
 
-## 🏗️ How It Works
+## 🏗️ Architecture & Project `papers/` Layout
 
 ```mermaid
 flowchart LR
-    A["Antigravity Agent<br/>(Skill + Prompts)"] <-->|"MCP over Stdio"| B["zotero_mcp.py<br/>(10 zotero_* tools)"]
-    B -->|"Auto-discover"| C["profiles.ini / prefs.js<br/>(or ZOTERO_DATA_DIR)"]
-    B -->|"WAL-safe RO snapshot"| D["zotero.sqlite + -wal"]
-    B -->|"Read PDF / ft-cache"| E["storage/&lt;KEY&gt;/ &amp; Linked Files"]
+    Z["Zotero Desktop<br/>(zotero.sqlite + -wal + PDFs)"] -->|"Lock-safe RO snapshot"| M["zotero_mcp.py<br/>(MCP Server + ui:// App)"]
+    M <-->|"App-Only chunked PDF stream"| R["Side-Pane Aux View<br/>Zotero PDF Reader"]
+    R -->|"Text Select / Formula Crop<br/>updateModelContext / sendMessage"| A["Antigravity Agent<br/>(Paper Q&amp;A + Code &amp; Experiments)"]
+    A <-->|"On-demand archive &amp; reuse"| P["Active Project papers/<br/>INDEX.md / references.bib / &lt;citekey&gt;.md"]
+```
+
+When you click **Archive Last Q&A** in the reader (or ask the Agent to archive a discussion), the plugin maintains a clean, Git-friendly knowledge base inside your active experiment repository (unarchived temporary crops stay in plugin data storage so Git stays clean):
+
+```text
+<your-experiment-repo>/papers/
+├── INDEX.md                  # Auto-maintained index of read papers, summaries & code links
+├── references.bib            # Auto-synced BibTeX entries for archived papers
+├── <citekey>.md              # 3 sections: Summary & Hyperparams / Experiments / Archived Q&A
+└── assets/<citekey>/*.png    # Cropped equation/figure PNGs promoted upon archiving
 ```
 
 ## 🚀 Quick Start

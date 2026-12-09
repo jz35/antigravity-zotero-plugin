@@ -85,12 +85,62 @@ export interface ReaderPersistedState {
   zoom: number;
 }
 
+export const ANNOTATION_COLORS = [
+  { hex: "#ffd400", name: "明黄" },
+  { hex: "#5fb236", name: "草绿" },
+  { hex: "#2ea8e5", name: "天蓝" },
+  { hex: "#a28ae5", name: "浅紫" },
+  { hex: "#ff6666", name: "珊瑚红" },
+] as const;
+
+export interface AnnotationThread {
+  threadId: string;
+  title: string;
+  mode: "archived_qa" | "linked_chat";
+  conversationId: string | null;
+  conversationTitle: string | null;
+  answer: string | null;
+  codeLinks: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PaperAnnotation {
+  id: string;
+  source: "local" | "zotero";
+  zoteroAnnotationKey: string | null;
+  kind: "text" | "crop";
+  attachmentKey: string | null;
+  attachmentLabel: string;
+  page: number;
+  color: string;
+  rects: number[][];
+  text: string | null;
+  comment: string | null;
+  cropRelPath: string | null;
+  cropAbsPath: string | null;
+  createdAt: string;
+  updatedAt: string;
+  threads: AnnotationThread[];
+}
+
+export interface PaperAnnotationsPayload {
+  storageScope: "project" | "local";
+  filePath: string;
+  itemKey: string;
+  citekey: string;
+  annotations: PaperAnnotation[];
+}
+
 export interface ArchivedQAEntry {
   timestamp: string;
   question: string;
   attachmentLabel: string | null;
   page: number | null;
   imageRelPath: string | null;
+  annotationId?: string | null;
+  conversationId?: string | null;
+  conversationTitle?: string | null;
   body: string;
 }
 
@@ -129,6 +179,7 @@ export interface ReaderInitPayload {
   targetPage?: number | null;
   targetAttachmentKey?: string | null;
   activeProjectNotes?: ProjectPaperNotes | null;
+  activeAnnotations?: PaperAnnotationsPayload | null;
 }
 
 export interface HighlightRect {
@@ -145,6 +196,7 @@ export interface ActiveSelection {
   attachmentKey: string | null;
   text?: string;
   highlightRects?: HighlightRect[];
+  pdfRects?: number[][];
   cropId?: string;
   cropPath?: string;
   cropDataUrl?: string;

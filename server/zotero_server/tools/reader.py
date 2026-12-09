@@ -12,6 +12,16 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from ..annotations_store import (
+    add_annotation_thread,
+    create_local_annotation,
+    delete_annotation,
+    delete_annotation_thread,
+    ensure_zotero_annotation_anchor,
+    get_annotation_crop_preview,
+    load_paper_annotations,
+    update_annotation,
+)
 from ..constants import READER_RESOURCE_URI
 from ..db import find_item_row
 from ..store import ZoteroStore
@@ -329,12 +339,23 @@ def tool_zotero_open_reader(store: ZoteroStore, args: dict[str, Any]) -> dict[st
     )
 
     active_notes: dict[str, Any] | None = None
+    active_annotations: dict[str, Any] | None = None
     active_ws = state.get("activeWorkspace")
     if active_ws and active_item:
         try:
             active_notes = read_project_paper_notes(active_ws, item_key=active_item["key"], citekey=active_item.get("citekey"))
         except Exception:
             active_notes = None
+    if active_item:
+        try:
+            active_annotations = load_paper_annotations(
+                store,
+                active_item["key"],
+                citekey=active_item.get("citekey"),
+                workspace_dir=active_ws,
+            )
+        except Exception:
+            active_annotations = None
 
     structured = {
         "libraries": libraries,
@@ -347,6 +368,7 @@ def tool_zotero_open_reader(store: ZoteroStore, args: dict[str, Any]) -> dict[st
         "targetPage": page,
         "targetAttachmentKey": attachment_key,
         "activeProjectNotes": active_notes,
+        "activeAnnotations": active_annotations,
     }
 
     if active_item:
@@ -520,6 +542,154 @@ def tool_zotero_app_get_crop_preview(store: ZoteroStore, args: dict[str, Any]) -
     }
 
 
+def _resolve_staged_crop(store: ZoteroStore, crop_path: str | None, crop_id: str | None) -> Path | None:
+    if crop_path:
+        p = Path(crop_path).expanduser()
+        if p.is_file():
+            return p
+    if crop_id:
+        safe_id = Path(str(crop_id)).name
+        cand = store.tmp_crops_dir / safe_id
+        if cand.is_file():
+            return cand
+        if not safe_id.endswith(".png"):
+            cand_png = store.tmp_crops_dir / f"{safe_id}.png"
+            if cand_png.is_file():
+                return cand_png
+    return None
+
+
+def tool_zotero_app_annotations(store: ZoteroStore, args: dict[str, Any]) -> dict[str, Any]:
+    action = str(args.get("action", "list")).strip()
+    workspace_dir = str(args.get("workspace_dir", "")).strip() or None
+    item_key = str(args.get("item_key", "")).strip()
+    citekey = str(args.get("citekey", "")).strip() or None
+    library_id = args.get("library_id")
+
+    if action == "crop_preview":
+        rel_path = str(args.get("rel_path", "")).strip()
+        return get_annotation_crop_preview(store, rel_path, workspace_dir=workspace_dir)
+
+    if not item_key:
+        raise ValueError("Parameter 'item_key' is required.")
+
+    if action == "list":
+        return load_paper_annotations(store, item_key, citekey=citekey, workspace_dir=workspace_dir)
+
+    if action == "create":
+        item_detail = tool_zotero_get_item(
+            store,
+            {"item_key": item_key, "library_id": library_id, "include_annotations": False},
+        )
+        kind = str(args.get("kind", "text")).strip()
+        page = int(args.get("page", 1))
+        rects = args.get("rects") if isinstance(args.get("rects"), list) else []
+        crop_src = _resolve_staged_crop(
+            store,
+            str(args.get("crop_path", "")).strip() or None,
+            str(args.get("crop_id", "")).strip() or None,
+        )
+        return create_local_annotation(
+            store,
+            item_detail,
+            kind=kind,
+            page=page,
+            rects=rects,
+            color=str(args.get("color") or "#ffd400"),
+            attachment_key=str(args.get("attachment_key", "")).strip() or None,
+            attachment_label=str(args.get("attachment_label") or "main"),
+            text=args.get("text"),
+            comment=args.get("comment"),
+            crop_src_path=crop_src,
+            workspace_dir=workspace_dir,
+        )
+
+    if action == "ensure_zotero":
+        item_detail = tool_zotero_get_item(
+            store,
+            {"item_key": item_key, "library_id": library_id, "include_annotations": False},
+        )
+        z_key = str(args.get("zotero_annotation_key", "")).strip()
+        page = int(args.get("page", 1))
+        rects = args.get("rects") if isinstance(args.get("rects"), list) else None
+        return ensure_zotero_annotation_anchor(
+            store,
+            item_detail,
+            zotero_annotation_key=z_key,
+            page=page,
+            attachment_key=str(args.get("attachment_key", "")).strip() or None,
+            attachment_label=str(args.get("attachment_label") or "main"),
+            text=args.get("text"),
+            comment=args.get("comment"),
+            color=str(args.get("color") or "#ffd400"),
+            rects=rects,
+            workspace_dir=workspace_dir,
+        )
+
+    if action == "update":
+        ann_id = str(args.get("annotation_id", "")).strip()
+        if not ann_id:
+            raise ValueError("Parameter 'annotation_id' is required.")
+        return update_annotation(
+            store,
+            item_key,
+            ann_id,
+            color=args.get("color"),
+            comment=args.get("comment"),
+            citekey=citekey,
+            workspace_dir=workspace_dir,
+        )
+
+    if action == "delete":
+        ann_id = str(args.get("annotation_id", "")).strip()
+        if not ann_id:
+            raise ValueError("Parameter 'annotation_id' is required.")
+        return delete_annotation(
+            store,
+            item_key,
+            ann_id,
+            citekey=citekey,
+            workspace_dir=workspace_dir,
+        )
+
+    if action == "add_thread":
+        ann_id = str(args.get("annotation_id", "")).strip()
+        if not ann_id:
+            raise ValueError("Parameter 'annotation_id' is required.")
+        raw_links = args.get("code_links")
+        code_links = [str(x) for x in raw_links] if isinstance(raw_links, list) else None
+        return add_annotation_thread(
+            store,
+            item_key,
+            ann_id,
+            title=str(args.get("title") or "关联对话"),
+            mode=str(args.get("mode") or "linked_chat"),
+            conversation_id=args.get("conversation_id"),
+            conversation_title=args.get("conversation_title"),
+            answer=args.get("answer"),
+            code_links=code_links,
+            citekey=citekey,
+            workspace_dir=workspace_dir,
+            upsert_linked_chat=bool(args.get("upsert_linked_chat", False)),
+        )
+
+    if action == "delete_thread":
+        ann_id = str(args.get("annotation_id", "")).strip()
+        thread_id = str(args.get("thread_id", "")).strip()
+        if not ann_id or not thread_id:
+            raise ValueError("Parameters 'annotation_id' and 'thread_id' are required.")
+        return delete_annotation_thread(
+            store,
+            item_key,
+            ann_id,
+            thread_id,
+            citekey=citekey,
+            workspace_dir=workspace_dir,
+        )
+
+    raise ValueError(f"Unsupported annotations action: {action}")
+
+
 TOOL_DEFS: dict[str, dict[str, Any]] = {
     "zotero_open_reader": {
         "name": "zotero_open_reader",
@@ -670,5 +840,56 @@ TOOL_DEFS: dict[str, dict[str, Any]] = {
             "additionalProperties": False,
         },
         "handler": tool_zotero_app_pick_workspace,
+    },
+    "zotero_app_annotations": {
+        "name": "zotero_app_annotations",
+        "description": "App-only tool: manage sidecar PDF annotations (highlights/crops) and linked conversation threads.",
+        "_meta": _APP_ONLY_META,
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": [
+                        "list",
+                        "create",
+                        "ensure_zotero",
+                        "update",
+                        "delete",
+                        "add_thread",
+                        "delete_thread",
+                        "crop_preview",
+                    ],
+                },
+                "workspace_dir": {"type": ["string", "null"]},
+                "item_key": {"type": "string"},
+                "citekey": {"type": ["string", "null"]},
+                "library_id": {"type": ["integer", "null"]},
+                "annotation_id": {"type": "string"},
+                "zotero_annotation_key": {"type": "string"},
+                "kind": {"type": "string", "enum": ["text", "crop"]},
+                "page": {"type": "integer"},
+                "rects": {"type": "array"},
+                "color": {"type": ["string", "null"]},
+                "attachment_key": {"type": ["string", "null"]},
+                "attachment_label": {"type": ["string", "null"]},
+                "text": {"type": ["string", "null"]},
+                "comment": {"type": ["string", "null"]},
+                "crop_path": {"type": ["string", "null"]},
+                "crop_id": {"type": ["string", "null"]},
+                "rel_path": {"type": "string"},
+                "thread_id": {"type": "string"},
+                "title": {"type": "string"},
+                "mode": {"type": "string", "enum": ["archived_qa", "linked_chat"]},
+                "conversation_id": {"type": ["string", "null"]},
+                "conversation_title": {"type": ["string", "null"]},
+                "answer": {"type": ["string", "null"]},
+                "code_links": {"type": ["array", "null"]},
+                "upsert_linked_chat": {"type": "boolean"},
+            },
+            "required": ["action"],
+            "additionalProperties": False,
+        },
+        "handler": tool_zotero_app_annotations,
     },
 }

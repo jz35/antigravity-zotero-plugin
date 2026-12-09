@@ -49,6 +49,7 @@ Use the `zotero-desktop` MCP server tools (`zotero_*`) to browse libraries, open
   - `question` & `answer`: concise question title and distilled Markdown conclusion
   - `excerpt`, `page`, `attachment_label` (`main` / `supp` / etc.) when anchored to a specific PDF location
   - `crop_id` or `crop_path` if the Q&A referenced a staged PDF crop PNG (it will be copied into `papers/assets/<citekey>/`)
+  - `annotation_id` if `[Zotero Paper Context]` or the prompt includes an `Annotation ID` (`ann_*` or `zotero:*`), plus `conversation_id` and concise `conversation_title` so the archived Q&A and clickable `conversation://` link attach to that PDF annotation's thread list
   - `summary_bullet`: optional key takeaway or hyperparameter bullet for Section 1
   - `experiment_note` & `code_links`: optional reproduction findings and linked workspace code paths for Section 2 and `papers/INDEX.md`
   - `one_line_summary`: optional short summary for `papers/INDEX.md`

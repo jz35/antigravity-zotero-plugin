@@ -12,6 +12,7 @@ interface TopToolbarProps {
   cropMode: boolean;
   libraryDrawerOpen: boolean;
   notesDrawerOpen: boolean;
+  annotationCount?: number;
   activeWorkspace: string | null;
   availableWorkspaces: WorkspaceCandidate[];
   canSendMessage: boolean;
@@ -41,6 +42,7 @@ export function TopToolbar({
   cropMode,
   libraryDrawerOpen,
   notesDrawerOpen,
+  annotationCount = 0,
   activeWorkspace,
   availableWorkspaces,
   canSendMessage,
@@ -124,9 +126,9 @@ export function TopToolbar({
         <button
           class={`btn ${notesDrawerOpen ? "active" : "ghost"}`}
           onClick={onToggleNotesDrawer}
-          title="展开/收起本项目归档笔记"
+          title="展开/收起批注对话与项目归档笔记"
         >
-          📝 项目笔记
+          🔖 批注 & 笔记{annotationCount > 0 ? ` (${annotationCount})` : ""}
         </button>
       </div>
 

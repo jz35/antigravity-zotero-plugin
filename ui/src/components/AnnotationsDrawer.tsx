@@ -1,0 +1,447 @@
+import { useEffect, useMemo, useState } from "preact/hooks";
+import type { App } from "@modelcontextprotocol/ext-apps";
+import { callJsonTool } from "../lib/pdfLoader";
+import {
+  ANNOTATION_COLORS,
+  type AnnotationThread,
+  type PaperAnnotation,
+} from "../lib/types";
+
+export type AnnotationFilter = "all" | "with_threads" | "local" | "zotero";
+
+interface AnnotationsDrawerProps {
+  app: App;
+  workspaceDir: string | null;
+  storageScope: "project" | "local";
+  annotations: PaperAnnotation[];
+  selectedAnnotationId: string | null;
+  loading: boolean;
+  canUpdateContext: boolean;
+  canSendMessage: boolean;
+  onSelectAnnotation: (id: string | null) => void;
+  onJumpToAnnotation: (ann: PaperAnnotation) => void;
+  onUpdateAnnotation: (ann: PaperAnnotation, patch: { color?: string; comment?: string }) => Promise<void>;
+  onDeleteAnnotation: (ann: PaperAnnotation) => Promise<void>;
+  onDeleteThread: (ann: PaperAnnotation, threadId: string) => Promise<void>;
+  onFollowUpInCurrentChat: (ann: PaperAnnotation) => void;
+  onStartNewChatForAnnotation: (ann: PaperAnnotation) => void;
+  onArchiveToAnnotation: (ann: PaperAnnotation) => void;
+  onReuseThreadAnswer: (ann: PaperAnnotation, thread: AnnotationThread) => void;
+  onCopyConversationLink: (conversationId: string) => void;
+  onSendConversationEntry: (thread: AnnotationThread) => void;
+  onRefresh: () => void;
+}
+
+export function AnnotationsDrawer({
+  app,
+  workspaceDir,
+  storageScope,
+  annotations,
+  selectedAnnotationId,
+  loading,
+  canUpdateContext,
+  canSendMessage,
+  onSelectAnnotation,
+  onJumpToAnnotation,
+  onUpdateAnnotation,
+  onDeleteAnnotation,
+  onDeleteThread,
+  onFollowUpInCurrentChat,
+  onStartNewChatForAnnotation,
+  onArchiveToAnnotation,
+  onReuseThreadAnswer,
+  onCopyConversationLink,
+  onSendConversationEntry,
+  onRefresh,
+}: AnnotationsDrawerProps) {
+  const [filter, setFilter] = useState<AnnotationFilter>("all");
+  const [previews, setPreviews] = useState<Record<string, string>>({});
+  const [commentDraft, setCommentDraft] = useState("");
+  const [expandedThreads, setExpandedThreads] = useState<Record<string, boolean>>({});
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  const selectedAnn = useMemo(
+    () => annotations.find((a) => a.id === selectedAnnotationId) ?? null,
+    [annotations, selectedAnnotationId],
+  );
+
+  useEffect(() => {
+    setCommentDraft(selectedAnn?.comment ?? "");
+    setConfirmDeleteId(null);
+  }, [selectedAnn?.id, selectedAnn?.comment]);
+
+  // Load crop image thumbnails lazily for crop annotations
+  useEffect(() => {
+    const relPaths = annotations
+      .map((a) => a.cropRelPath)
+      .filter((p): p is string => Boolean(p && p.startsWith("assets/")));
+
+    let cancelled = false;
+    for (const rel of relPaths) {
+      const cacheKey = `${workspaceDir ?? "local"}::${rel}`;
+      if (previews[cacheKey]) continue;
+      callJsonTool<{ dataUrl: string }>(app, "zotero_app_annotations", {
+        action: "crop_preview",
+        workspace_dir: workspaceDir,
+        rel_path: rel,
+      })
+        .then((res) => {
+          if (!cancelled && res.dataUrl) {
+            setPreviews((prev) => ({ ...prev, [cacheKey]: res.dataUrl }));
+          }
+        })
+        .catch(() => {
+          // Ignore missing previews
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [app, workspaceDir, annotations]);
+
+  const filtered = useMemo(() => {
+    const list = annotations.filter((a) => {
+      if (filter === "with_threads") return a.threads.length > 0;
+      if (filter === "local") return a.source === "local";
+      if (filter === "zotero") return a.source === "zotero";
+      return true;
+    });
+    return [...list].sort((a, b) => a.page - b.page || a.createdAt.localeCompare(b.createdAt));
+  }, [annotations, filter]);
+
+  const getCropSrc = (ann: PaperAnnotation): string | null => {
+    if (!ann.cropRelPath) return null;
+    const cacheKey = `${workspaceDir ?? "local"}::${ann.cropRelPath}`;
+    return previews[cacheKey] ?? null;
+  };
+
+  if (selectedAnn) {
+    const cropSrc = getCropSrc(selectedAnn);
+    return (
+      <>
+        <div class="drawer-header">
+          <button class="btn ghost" onClick={() => onSelectAnnotation(null)} title="返回批注列表">
+            ← 列表
+          </button>
+          <div class="controls-group">
+            <button
+              class="qa-anchor-btn"
+              onClick={() => onJumpToAnnotation(selectedAnn)}
+              title="定位并高亮 PDF 对应位置"
+            >
+              {selectedAnn.attachmentLabel} p.{selectedAnn.page}
+            </button>
+            <button class="btn ghost" onClick={onRefresh} title="刷新批注">
+              ↻
+            </button>
+          </div>
+        </div>
+
+        <div class="drawer-scroll">
+          <div class="annot-detail-card" style={{ borderLeftColor: selectedAnn.color }}>
+            <div class="annot-detail-meta">
+              <span class="annot-source-pill">
+                {selectedAnn.source === "zotero"
+                  ? "Zotero 原生"
+                  : selectedAnn.kind === "crop"
+                    ? "框选区域"
+                    : "文本高亮"}
+              </span>
+              <span class="annot-id-pill" title={selectedAnn.id}>
+                {selectedAnn.id}
+              </span>
+            </div>
+
+            {selectedAnn.text && <div class="annot-excerpt">{selectedAnn.text}</div>}
+            {cropSrc && <img class="qa-crop-thumb" src={cropSrc} alt="批注截图" />}
+
+            {selectedAnn.source === "local" ? (
+              <div class="annot-editor">
+                <div class="color-swatches">
+                  {ANNOTATION_COLORS.map((c) => (
+                    <button
+                      key={c.hex}
+                      type="button"
+                      class={`color-swatch ${selectedAnn.color === c.hex ? "active" : ""}`}
+                      style={{ backgroundColor: c.hex }}
+                      title={c.name}
+                      onClick={() => onUpdateAnnotation(selectedAnn, { color: c.hex })}
+                    />
+                  ))}
+                </div>
+                <div class="annot-comment-row">
+                  <input
+                    class="input"
+                    style={{ flex: 1, minWidth: 0 }}
+                    type="text"
+                    placeholder="添加批注标签/备注..."
+                    value={commentDraft}
+                    onInput={(e) => setCommentDraft((e.target as HTMLInputElement).value)}
+                  />
+                  <button
+                    class="btn"
+                    onClick={() => onUpdateAnnotation(selectedAnn, { comment: commentDraft })}
+                    title="保存备注"
+                  >
+                    保存
+                  </button>
+                </div>
+                <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                  {confirmDeleteId === selectedAnn.id ? (
+                    <div class="controls-group">
+                      <button
+                        class="btn danger-btn"
+                        onClick={() => onDeleteAnnotation(selectedAnn)}
+                      >
+                        确认删除
+                      </button>
+                      <button class="btn ghost" onClick={() => setConfirmDeleteId(null)}>
+                        取消
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      class="btn ghost"
+                      style={{ color: "var(--danger)", fontSize: "11px" }}
+                      onClick={() => setConfirmDeleteId(selectedAnn.id)}
+                    >
+                      🗑 删除本地批注
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div style={{ fontSize: "11px", color: "var(--text-tertiary)", marginTop: "6px", lineHeight: 1.4 }}>
+                {selectedAnn.comment ? `Zotero 批注：${selectedAnn.comment}` : "Zotero 原生高亮只读；关联对话保存在旁路存储中。"}
+              </div>
+            )}
+          </div>
+
+          <div class="annot-action-bar">
+            {canUpdateContext && (
+              <button
+                class="btn primary"
+                onClick={() => onFollowUpInCurrentChat(selectedAnn)}
+                title="挂载该批注及已有对话摘要到当前对话输入框"
+              >
+                + 当前对话追问
+              </button>
+            )}
+            {canSendMessage && (
+              <>
+                <button
+                  class="btn"
+                  onClick={() => onStartNewChatForAnnotation(selectedAnn)}
+                  title="为该批注开启一段独立新对话并绑定入口"
+                >
+                  🚀 新对话讨论
+                </button>
+                <button
+                  class="btn"
+                  onClick={() => onArchiveToAnnotation(selectedAnn)}
+                  title="通知 Agent 将当前对话中的问答归档到此批注下"
+                >
+                  📥 归档当前问答
+                </button>
+              </>
+            )}
+          </div>
+
+          <div class="section-label">关联对话 ({selectedAnn.threads.length})</div>
+          {selectedAnn.threads.length === 0 ? (
+            <div style={{ color: "var(--text-tertiary)", fontSize: "12px", padding: "6px 2px", lineHeight: 1.45 }}>
+              该批注还没有关联对话。可点击上方「+ 当前对话追问」或「🚀 新对话讨论」建立对话关联。
+            </div>
+          ) : (
+            selectedAnn.threads.map((thr) => {
+              const isExpanded = expandedThreads[thr.threadId] ?? (thr.mode === "archived_qa");
+              return (
+                <div class="thread-card" key={thr.threadId}>
+                  <div class="thread-card-header">
+                    <div
+                      class="thread-card-title"
+                      onClick={() =>
+                        setExpandedThreads((prev) => ({ ...prev, [thr.threadId]: !isExpanded }))
+                      }
+                      title="点击展开/收起归档内容"
+                    >
+                      {thr.title}
+                    </div>
+                    <div class="controls-group">
+                      <span class={`thread-mode-pill ${thr.mode}`}>
+                        {thr.mode === "archived_qa" ? "已归档" : "关联对话"}
+                      </span>
+                      <button
+                        class="tab-close"
+                        onClick={() => onDeleteThread(selectedAnn, thr.threadId)}
+                        title="移除此段对话关联"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  </div>
+
+                  {thr.conversationId && (
+                    <div class="thread-conv-row">
+                      <span class="annot-id-pill" title={`conversation://${thr.conversationId}`}>
+                        💬 {thr.conversationId.slice(0, 8)}
+                      </span>
+                      <button
+                        class="btn ghost"
+                        style={{ padding: "2px 6px", fontSize: "11px" }}
+                        onClick={() => onCopyConversationLink(thr.conversationId!)}
+                        title="复制 conversation:// 链接"
+                      >
+                        复制链接
+                      </button>
+                      {canSendMessage && (
+                        <button
+                          class="btn ghost"
+                          style={{ padding: "2px 6px", fontSize: "11px" }}
+                          onClick={() => onSendConversationEntry(thr)}
+                          title="在聊天中发送可点击的 conversation:// 跳转入口"
+                        >
+                          发送跳转入口
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {thr.answer && isExpanded && <div class="thread-answer-body">{thr.answer}</div>}
+                  {thr.answer && !isExpanded && (
+                    <div
+                      class="thread-collapsed-hint"
+                      onClick={() =>
+                        setExpandedThreads((prev) => ({ ...prev, [thr.threadId]: true }))
+                      }
+                    >
+                      点击展开归档回答（{thr.answer.length} 字）...
+                    </div>
+                  )}
+
+                  {thr.codeLinks && thr.codeLinks.length > 0 && (
+                    <div class="thread-code-links">
+                      {thr.codeLinks.map((c) => (
+                        <code key={c} class="code-link-chip">
+                          {c}
+                        </code>
+                      ))}
+                    </div>
+                  )}
+
+                  <div class="thread-footer">
+                    <span style={{ fontSize: "10.5px", color: "var(--text-tertiary)" }}>
+                      {thr.updatedAt.replace("T", " ").slice(0, 16)}
+                    </span>
+                    {thr.answer && canUpdateContext && (
+                      <button
+                        class="btn ghost"
+                        style={{ padding: "2px 6px", fontSize: "11px" }}
+                        onClick={() => onReuseThreadAnswer(selectedAnn, thr)}
+                        title="将此段对话结论挂载到输入框"
+                      >
+                        + 复用结论
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <div class="drawer-header">
+        <span style={{ fontSize: "12px" }}>
+          批注与对话 ({annotations.length})
+        </span>
+        <div class="controls-group">
+          <span class="scope-pill" title={storageScope === "project" ? "持久化到项目 papers/annotations/" : "保存在插件本地数据目录"}>
+            {storageScope === "project" ? "项目库" : "本地库"}
+          </span>
+          <button class="btn ghost" onClick={onRefresh} title="刷新批注">
+            ↻
+          </button>
+        </div>
+      </div>
+
+      <div class="annot-filter-bar">
+        {(
+          [
+            ["all", "全部"],
+            ["with_threads", "有对话"],
+            ["local", "本地"],
+            ["zotero", "Zotero"],
+          ] as const
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            class={`filter-pill ${filter === key ? "active" : ""}`}
+            onClick={() => setFilter(key)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      <div class="drawer-scroll">
+        {loading ? (
+          <div style={{ color: "var(--text-tertiary)", padding: "12px 6px" }}>正在加载批注...</div>
+        ) : filtered.length === 0 ? (
+          <div style={{ color: "var(--text-secondary)", fontSize: "12px", padding: "12px 6px", lineHeight: 1.5 }}>
+            暂无匹配的批注。
+            <br />
+            <br />
+            在 PDF 上划选原文或框选公式/图表后，可保存为高亮批注并绑定一段或多段对话；也可以直接点击 PDF 上已有的 Zotero 高亮来关联对话。
+          </div>
+        ) : (
+          filtered.map((ann) => {
+            const cropSrc = getCropSrc(ann);
+            return (
+              <div
+                key={ann.id}
+                class="annot-list-card"
+                style={{ borderLeftColor: ann.color }}
+                onClick={() => {
+                  onSelectAnnotation(ann.id);
+                  onJumpToAnnotation(ann);
+                }}
+              >
+                <div class="annot-list-top">
+                  <span class="annot-source-pill">
+                    {ann.source === "zotero" ? "Zotero" : ann.kind === "crop" ? "框选" : "高亮"}
+                  </span>
+                  <button
+                    class="qa-anchor-btn"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onJumpToAnnotation(ann);
+                    }}
+                    title="跳回 PDF 对应页"
+                  >
+                    {ann.attachmentLabel} p.{ann.page}
+                  </button>
+                </div>
+
+                {ann.text && <div class="annot-list-excerpt">{ann.text}</div>}
+                {cropSrc && <img class="qa-crop-thumb" src={cropSrc} alt="Crop preview" />}
+                {ann.comment && <div class="annot-list-comment">📝 {ann.comment}</div>}
+
+                <div class="annot-list-bottom">
+                  <span class={ann.threads.length > 0 ? "thread-count-pill active" : "thread-count-pill"}>
+                    {ann.threads.length > 0 ? `💬 ${ann.threads.length} 段对话` : "暂无对话"}
+                  </span>
+                  <span style={{ fontSize: "10.5px", color: "var(--text-tertiary)" }}>点击管理 →</span>
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+    </>
+  );
+}

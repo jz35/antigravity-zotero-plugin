@@ -5,6 +5,11 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from ..annotations_store import (
+    add_annotation_thread,
+    ensure_zotero_annotation_anchor,
+    load_paper_annotations,
+)
 from ..store import ZoteroStore
 from ..workspace_notes import archive_paper_note, read_project_paper_notes
 from .items import tool_zotero_get_item
@@ -36,13 +41,17 @@ def tool_zotero_archive_paper_note(store: ZoteroStore, args: dict[str, Any]) -> 
     if not item_key:
         raise ValueError("Parameter 'item_key' is required.")
 
+    annotation_id = str(args.get("annotation_id", "")).strip() or None
+    conversation_id = str(args.get("conversation_id", "")).strip() or None
+    conversation_title = str(args.get("conversation_title", "")).strip() or None
+
     library_id = args.get("library_id")
     item_detail = tool_zotero_get_item(
         store,
         {
             "item_key": item_key,
             "library_id": library_id,
-            "include_annotations": False,
+            "include_annotations": bool(annotation_id and annotation_id.lower().startswith("zotero:")),
         },
     )
 
@@ -79,7 +88,72 @@ def tool_zotero_archive_paper_note(store: ZoteroStore, args: dict[str, Any]) -> 
         experiment_note=args.get("experiment_note"),
         code_links=code_links,
         one_line_summary=args.get("one_line_summary"),
+        annotation_id=annotation_id,
+        conversation_id=conversation_id,
+        conversation_title=conversation_title,
     )
+
+    if annotation_id:
+        try:
+            ann_id_actual = annotation_id
+            if annotation_id.lower().startswith("zotero:"):
+                z_key = annotation_id.split(":", 1)[1].strip().upper()
+                ann_id_actual = f"zotero:{z_key}"
+                z_match = next(
+                    (
+                        a
+                        for a in (item_detail.get("annotations") or [])
+                        if str(a.get("annotationKey", "")).upper() == z_key
+                    ),
+                    None,
+                )
+                z_page = page
+                if z_page is None and z_match:
+                    pos_idx = (z_match.get("position") or {}).get("pageIndex")
+                    if isinstance(pos_idx, int):
+                        z_page = pos_idx + 1
+                    elif str(z_match.get("pageLabel") or "").isdigit():
+                        z_page = int(z_match["pageLabel"])
+                z_att_key = attachment_key or (z_match.get("attachmentKey") if z_match else None)
+                z_att_lbl = attachment_label or "main"
+                if z_att_key and not attachment_label:
+                    for att in item_detail.get("attachments") or []:
+                        if str(att.get("attachmentKey", "")).upper() == str(z_att_key).upper():
+                            z_att_lbl = att.get("label") or "main"
+                            break
+                ensure_zotero_annotation_anchor(
+                    store,
+                    item_detail,
+                    zotero_annotation_key=z_key,
+                    page=z_page or 1,
+                    attachment_key=z_att_key,
+                    attachment_label=z_att_lbl,
+                    text=(z_match.get("text") if z_match else None) or args.get("excerpt"),
+                    comment=z_match.get("comment") if z_match else None,
+                    color=(z_match.get("color") if z_match else None) or "#ffd400",
+                    rects=(z_match.get("position") or {}).get("rects") if z_match else None,
+                    workspace_dir=workspace_dir,
+                )
+
+            thr_res = add_annotation_thread(
+                store,
+                item_key=item_detail["key"],
+                annotation_id=ann_id_actual,
+                title=str(args.get("question") or conversation_title or "精读笔记").strip(),
+                mode="archived_qa",
+                conversation_id=conversation_id,
+                conversation_title=conversation_title,
+                answer=args.get("answer"),
+                code_links=code_links,
+                citekey=result.get("citekey"),
+                workspace_dir=workspace_dir,
+                upsert_linked_chat=True,
+            )
+            result["annotationId"] = ann_id_actual
+            result["threadId"] = thr_res["thread"]["threadId"]
+        except KeyError:
+            pass
+
     try:
         resolved_ws = str(Path(workspace_dir).expanduser().resolve())
         st = _load_reader_state(store)
@@ -97,7 +171,22 @@ def tool_zotero_get_project_notes(store: ZoteroStore, args: dict[str, Any]) -> d
         raise ValueError("Parameter 'workspace_dir' is required.")
     item_key = str(args.get("item_key", "")).strip() or None
     citekey = str(args.get("citekey", "")).strip() or None
-    return read_project_paper_notes(workspace_dir=workspace_dir, item_key=item_key, citekey=citekey)
+    res = read_project_paper_notes(workspace_dir=workspace_dir, item_key=item_key, citekey=citekey)
+    if item_key or citekey:
+        resolved_key = str(res.get("zoteroKey") or item_key or "").strip()
+        resolved_ck = str(res.get("citekey") or citekey or "").strip() or None
+        if resolved_key:
+            try:
+                ann_payload = load_paper_annotations(
+                    store,
+                    resolved_key,
+                    citekey=resolved_ck,
+                    workspace_dir=workspace_dir,
+                )
+                res["annotations"] = ann_payload.get("annotations", [])
+            except Exception:
+                res["annotations"] = []
+    return res
 
 
 TOOL_DEFS: dict[str, dict[str, Any]] = {
@@ -172,6 +261,18 @@ TOOL_DEFS: dict[str, dict[str, Any]] = {
                 "one_line_summary": {
                     "type": "string",
                     "description": "Optional short one-line summary for papers/INDEX.md.",
+                },
+                "annotation_id": {
+                    "type": "string",
+                    "description": "Optional PDF annotation ID (e.g., 'ann_1234abcd' or 'zotero:ABCD1234') to bind this Q&A as a thread on that highlight/crop.",
+                },
+                "conversation_id": {
+                    "type": "string",
+                    "description": "Optional Antigravity conversation ID to create a clickable conversation://<id> entry link.",
+                },
+                "conversation_title": {
+                    "type": "string",
+                    "description": "Optional human-readable title for the linked Antigravity conversation.",
                 },
             },
             "required": ["workspace_dir", "item_key"],

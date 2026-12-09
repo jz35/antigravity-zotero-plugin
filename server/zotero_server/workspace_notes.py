@@ -465,7 +465,26 @@ def archive_paper_note(
             qa_lines.append(f"**关联代码**：{links_md}")
 
         block = "\n".join(qa_lines)
-        qa_sec = f"{qa_sec}\n\n{block}".strip() if qa_sec else block
+        replaced = False
+        if qa_sec and annotation_id and annotation_id.strip() and conversation_id and conversation_id.strip():
+            # Upsert in-place if an entry for the exact same (annotation_id, conversation_id) already exists
+            raw_chunks = re.split(r"(?m)^(?=###\s+)", qa_sec)
+            target_ann = f"`{annotation_id.strip()}`"
+            target_conv = f"(conversation://{conversation_id.strip()})"
+            new_chunks: list[str] = []
+            for ch in raw_chunks:
+                ch_s = ch.strip()
+                if not ch_s:
+                    continue
+                if not replaced and target_ann in ch_s and target_conv in ch_s:
+                    new_chunks.append(block)
+                    replaced = True
+                else:
+                    new_chunks.append(ch_s)
+            if replaced:
+                qa_sec = "\n\n".join(new_chunks).strip()
+        if not replaced:
+            qa_sec = f"{qa_sec}\n\n{block}".strip() if qa_sec else block
 
     full_md = _assemble_note(meta, title_header, sum_sec, exp_sec, qa_sec)
     note_path.write_text(full_md, encoding="utf-8")

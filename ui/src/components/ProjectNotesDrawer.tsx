@@ -17,7 +17,6 @@ interface ProjectNotesDrawerProps {
   onJumpToAnchor: (attachmentLabel: string | null, page: number) => void;
   onAttachArchivedQA: (entry: ArchivedQAEntry) => void;
   onOpenAnnotation?: (annotationId: string) => void;
-  onCopyConversationLink?: (conversationId: string) => void;
   onClose: () => void;
 }
 
@@ -35,7 +34,6 @@ export function ProjectNotesDrawer({
   onJumpToAnchor,
   onAttachArchivedQA,
   onOpenAnnotation,
-  onCopyConversationLink,
   onClose,
 }: ProjectNotesDrawerProps) {
   const [previews, setPreviews] = useState<Record<string, string>>({});
@@ -156,28 +154,16 @@ export function ProjectNotesDrawer({
                       alt="Archived crop"
                     />
                   )}
-                  {(entry.annotationId || entry.conversationId) && (
+                  {entry.annotationId && onOpenAnnotation && (
                     <div class="qa-meta-pills">
-                      {entry.annotationId && onOpenAnnotation && (
-                        <button
-                          class="btn ghost"
-                          style={{ padding: "2px 6px", fontSize: "11px" }}
-                          onClick={() => onOpenAnnotation(entry.annotationId!)}
-                          title="跳到对应 PDF 批注与多段对话"
-                        >
-                          🔖 {entry.annotationId}
-                        </button>
-                      )}
-                      {entry.conversationId && onCopyConversationLink && (
-                        <button
-                          class="btn ghost"
-                          style={{ padding: "2px 6px", fontSize: "11px" }}
-                          onClick={() => onCopyConversationLink(entry.conversationId!)}
-                          title={`复制 conversation://${entry.conversationId}`}
-                        >
-                          💬 {entry.conversationId.slice(0, 8)}
-                        </button>
-                      )}
+                      <button
+                        class="btn ghost"
+                        style={{ padding: "2px 6px", fontSize: "11px" }}
+                        onClick={() => onOpenAnnotation(entry.annotationId!)}
+                        title="查看对应 PDF 批注与完整对话记录"
+                      >
+                        🔖 查看批注与对话
+                      </button>
                     </div>
                   )}
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "6px" }}>

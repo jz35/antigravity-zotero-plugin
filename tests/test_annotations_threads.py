@@ -23,6 +23,7 @@ from zotero_server.annotations_store import (  # noqa: E402
     ensure_zotero_annotation_anchor,
     get_annotation_crop_preview,
     load_paper_annotations,
+    read_conversation_transcript,
     update_annotation,
 )
 from zotero_server.rpc import handle_rpc  # noqa: E402
@@ -395,8 +396,89 @@ class AnnotationsThreadsTests(unittest.TestCase):
                     workspace_dir=workspace,
                 )
                 self.assertFalse(no_del["deleted"])
+
+                # 3. Auto-archive follow-up for the SAME (annotation_id, conversation_id) upserts in-place in both MD and JSON
+                arch1_update = _rpc(
+                    store,
+                    "zotero_archive_paper_note",
+                    {
+                        "workspace_dir": str(workspace),
+                        "item_key": "PAPER001",
+                        "question": "Why does experience replay stabilize training? (updated)",
+                        "answer": "Updated conclusion: breaks temporal correlation AND improves sample reuse.",
+                        "page": 4,
+                        "attachment_label": "main",
+                        "annotation_id": ann_id,
+                        "conversation_id": "conv-1111-aaaa",
+                        "conversation_title": "Replay stability discussion",
+                        "code_links": ["src/trainer.py"],
+                    },
+                    req_id=18,
+                )
+                arch1_upd_info = json.loads(arch1_update["result"]["content"][0]["text"])
+                self.assertEqual(arch1_upd_info["threadId"], first_thread_id)
+                notes_after = json.loads(
+                    _rpc(
+                        store,
+                        "zotero_get_project_notes",
+                        {"workspace_dir": str(workspace), "item_key": "PAPER001"},
+                        req_id=19,
+                    )["result"]["content"][0]["text"]
+                )
+                matching_qa = [
+                    q for q in notes_after["qaEntries"]
+                    if q.get("annotationId") == ann_id and q.get("conversationId") == "conv-1111-aaaa"
+                ]
+                self.assertEqual(len(matching_qa), 1)
+                self.assertIn("improves sample reuse", matching_qa[0]["body"])
             finally:
                 store.close()
+
+    def test_read_conversation_transcript_parses_user_and_assistant_turns(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            app_data = Path(tmp)
+            cid = "abcd1234-5678-90ef-1234-abcdef567890"
+            logs_dir = app_data / "brain" / cid / ".system_generated" / "logs"
+            logs_dir.mkdir(parents=True)
+            lines = [
+                json.dumps(
+                    {
+                        "source": "USER_EXPLICIT",
+                        "type": "USER_INPUT",
+                        "created_at": "2026-12-09T08:00:00Z",
+                        "content": "<USER_REQUEST>\n[Zotero Paper Context]\nTitle: HALO\nAnnotation ID: ann_12345678\n\nExplain Eq. (1) clearly.\n</USER_REQUEST>",
+                    }
+                ),
+                json.dumps(
+                    {
+                        "source": "MODEL",
+                        "type": "PLANNER_RESPONSE",
+                        "created_at": "2026-12-09T08:00:02Z",
+                        "tool_calls": [{"name": "read_file"}],
+                    }
+                ),
+                json.dumps(
+                    {
+                        "source": "MODEL",
+                        "type": "PLANNER_RESPONSE",
+                        "created_at": "2026-12-09T08:00:05Z",
+                        "content": "Equation (1) defines the VQA head conditioned on memory and observation.",
+                    }
+                ),
+            ]
+            (logs_dir / "transcript.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+            res = read_conversation_transcript(cid, app_data_dir=app_data)
+            self.assertTrue(res["found"])
+            self.assertEqual(len(res["turns"]), 2)
+            self.assertEqual(res["turns"][0]["role"], "user")
+            self.assertEqual(res["turns"][0]["text"], "Explain Eq. (1) clearly.")
+            self.assertEqual(res["turns"][1]["role"], "assistant")
+            self.assertIn("VQA head", res["turns"][1]["text"])
+
+            # Invalid ID rejected
+            with self.assertRaises(ValueError):
+                read_conversation_transcript("../evil", app_data_dir=app_data)
 
 
 if __name__ == "__main__":

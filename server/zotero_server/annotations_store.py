@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import re
 import shutil
 import uuid
@@ -482,17 +483,19 @@ def add_annotation_thread(
     upgraded: dict[str, Any] | None = None
     if upsert_linked_chat and mode == "archived_qa" and clean_conv_id:
         for thr in threads:
-            if (
-                thr.get("mode") == "linked_chat"
-                and thr.get("conversationId") == clean_conv_id
-                and not thr.get("answer")
-            ):
+            if thr.get("conversationId") == clean_conv_id:
                 thr["mode"] = "archived_qa"
                 thr["title"] = clean_title
                 if clean_conv_title:
                     thr["conversationTitle"] = clean_conv_title
-                thr["answer"] = clean_answer
-                thr["codeLinks"] = clean_links
+                if clean_answer:
+                    thr["answer"] = clean_answer
+                if clean_links:
+                    existing_links = list(thr.get("codeLinks") or [])
+                    for lk in clean_links:
+                        if lk not in existing_links:
+                            existing_links.append(lk)
+                    thr["codeLinks"] = existing_links
                 thr["updatedAt"] = now
                 upgraded = thr
                 break
@@ -585,4 +588,87 @@ def get_annotation_crop_preview(
     return {
         "relPath": rel,
         "dataUrl": f"data:image/png;base64,{data_b64}",
+    }
+
+
+_CONV_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{8,128}$")
+
+
+def _clean_user_transcript_text(raw: str) -> str:
+    m = re.search(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", raw, re.DOTALL)
+    text = m.group(1).strip() if m else raw.strip()
+    # Collapse verbose [Zotero Paper Context] preamble so the user's question stands out cleanly
+    if text.startswith("[Zotero Paper Context]"):
+        parts = re.split(r"\n{2,}", text, maxsplit=1)
+        if len(parts) == 2 and parts[1].strip():
+            return parts[1].strip()
+    return text
+
+
+def read_conversation_transcript(
+    conversation_id: str,
+    *,
+    app_data_dir: str | Path | None = None,
+    max_turns: int = 40,
+) -> dict[str, Any]:
+    """Read user/assistant turns from Antigravity's local transcript.jsonl for a conversation."""
+    cid = str(conversation_id or "").strip()
+    if not cid or not _CONV_ID_RE.match(cid):
+        raise ValueError("Invalid conversation_id format.")
+
+    if app_data_dir is not None:
+        base_dir = Path(app_data_dir).expanduser().resolve()
+    else:
+        env_dir = os.environ.get("ANTIGRAVITY_APP_DATA_DIR", "").strip()
+        base_dir = Path(env_dir).expanduser().resolve() if env_dir else (Path.home() / ".gemini" / "antigravity")
+
+    logs_dir = base_dir / "brain" / cid / ".system_generated" / "logs"
+    transcript_path = logs_dir / "transcript.jsonl"
+    if not transcript_path.is_file():
+        transcript_path = logs_dir / "transcript_full.jsonl"
+
+    if not transcript_path.is_file():
+        return {
+            "conversationId": cid,
+            "found": False,
+            "turns": [],
+        }
+
+    turns: list[dict[str, str]] = []
+    try:
+        with transcript_path.open("r", encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    entry = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(entry, dict):
+                    continue
+                etype = entry.get("type")
+                source = entry.get("source")
+                content = entry.get("content")
+                created_at = str(entry.get("created_at") or "")
+                if etype == "USER_INPUT" and source == "USER_EXPLICIT" and isinstance(content, str):
+                    cleaned = _clean_user_transcript_text(content)
+                    if cleaned:
+                        turns.append({"role": "user", "text": cleaned, "createdAt": created_at})
+                elif etype == "PLANNER_RESPONSE" and source == "MODEL" and isinstance(content, str) and content.strip():
+                    turns.append({"role": "assistant", "text": content.strip(), "createdAt": created_at})
+    except OSError:
+        return {
+            "conversationId": cid,
+            "found": False,
+            "turns": [],
+        }
+
+    if max_turns > 0 and len(turns) > max_turns:
+        turns = turns[-max_turns:]
+
+    return {
+        "conversationId": cid,
+        "found": True,
+        "turns": turns,
     }

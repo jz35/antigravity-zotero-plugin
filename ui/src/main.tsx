@@ -442,6 +442,7 @@ function ZoteroReaderApp() {
     ];
     if (annotationId) {
       lines.push(`Annotation ID: ${annotationId}`);
+      lines.push(`Auto-Archive: enabled (after answering, automatically bind conversation_id and archive/update the distilled conclusion via zotero_archive_paper_note)`);
     }
     if (activeWorkspace) {
       lines.push(`Active Project Workspace: ${activeWorkspace}`);
@@ -466,6 +467,7 @@ function ZoteroReaderApp() {
       `Citekey: ${item.citekey || item.key} | Zotero Key: ${item.key} | Library ID: ${item.libraryID}`,
       `Location: [${ann.attachmentLabel} p.${ann.page}]` + (ann.attachmentKey ? ` (attachment_key=${ann.attachmentKey})` : ""),
       `Annotation ID: ${ann.id}`,
+      `Auto-Archive: enabled (after answering, automatically bind conversation_id and archive/update the distilled conclusion via zotero_archive_paper_note)`,
     ];
     if (activeWorkspace) {
       lines.push(`Active Project Workspace: ${activeWorkspace}`);
@@ -1001,14 +1003,14 @@ function ZoteroReaderApp() {
     }
   };
 
-  const handleReuseThreadAnswer = async (ann: PaperAnnotation, thr: AnnotationThread) => {
-    if (!activeItem || !thr.answer) return;
+  const handleReuseThreadContent = async (ann: PaperAnnotation, thr: AnnotationThread, content: string) => {
+    if (!activeItem || !content) return;
     const text = [
       `[Archived Annotation Thread]`,
       `Paper: ${activeItem.title} (${activeItem.citekey || activeItem.key}) [${ann.attachmentLabel} p.${ann.page}]`,
       `Annotation ID: ${ann.id}`,
-      `Thread: ${thr.title}` + (thr.conversationId ? ` (conversation://${thr.conversationId})` : ""),
-      `Conclusion:\n${thr.answer}`,
+      `Thread: ${thr.title}`,
+      `Conclusion:\n${content}`,
     ].join("\n");
     try {
       await mcpApp.updateModelContext({ content: [{ type: "text", text }] });
@@ -1018,31 +1020,18 @@ function ZoteroReaderApp() {
     }
   };
 
-  const handleCopyConversationLink = async (conversationId: string) => {
-    const uri = `conversation://${conversationId}`;
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(uri);
-        showToast(`已复制 ${uri}`);
-        return;
+  // Auto-refresh annotations & notes when returning focus to the reader after Agent auto-archives
+  useEffect(() => {
+    const onFocus = () => {
+      if (!connected || !activeItem) return;
+      refreshPaperAnnotations(activeWorkspace, activeItem);
+      if (activeWorkspace && notesDrawerOpen) {
+        refreshProjectNotes(activeWorkspace, activeItem);
       }
-    } catch {
-      // Fallback below
-    }
-    showToast(`对话链接：${uri}`);
-  };
-
-  const handleSendConversationEntry = async (thr: AnnotationThread) => {
-    if (!thr.conversationId) return;
-    const label = thr.conversationTitle || thr.title || "查看关联对话";
-    const text = `关联对话入口：[${label}](conversation://${thr.conversationId})`;
-    try {
-      await mcpApp.sendMessage({ role: "user", content: [{ type: "text", text }] });
-      showToast("已在聊天中发送可点击的对话入口");
-    } catch (err) {
-      showToast(`发送失败: ${err instanceof Error ? err.message : String(err)}`);
-    }
-  };
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [connected, activeItem, activeWorkspace, notesDrawerOpen, refreshPaperAnnotations, refreshProjectNotes]);
 
   return (
     <div class="reader-shell">
@@ -1230,9 +1219,7 @@ function ZoteroReaderApp() {
                 onFollowUpInCurrentChat={handleFollowUpInCurrentChat}
                 onStartNewChatForAnnotation={handleStartNewChatForAnnotation}
                 onArchiveToAnnotation={handleArchiveToAnnotation}
-                onReuseThreadAnswer={handleReuseThreadAnswer}
-                onCopyConversationLink={handleCopyConversationLink}
-                onSendConversationEntry={handleSendConversationEntry}
+                onReuseThreadContent={handleReuseThreadContent}
                 onRefresh={() => refreshPaperAnnotations(activeWorkspace, activeItem)}
               />
             ) : (
@@ -1254,7 +1241,6 @@ function ZoteroReaderApp() {
                   setSelectedAnnotationId(annId);
                   flashFocusAnnotation(annId);
                 }}
-                onCopyConversationLink={handleCopyConversationLink}
                 onClose={() => setNotesDrawerOpen(false)}
               />
             )}

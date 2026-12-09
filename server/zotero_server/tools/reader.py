@@ -20,6 +20,7 @@ from ..annotations_store import (
     ensure_zotero_annotation_anchor,
     get_annotation_crop_preview,
     load_paper_annotations,
+    read_conversation_transcript,
     update_annotation,
 )
 from ..constants import READER_RESOURCE_URI
@@ -570,6 +571,10 @@ def tool_zotero_app_annotations(store: ZoteroStore, args: dict[str, Any]) -> dic
         rel_path = str(args.get("rel_path", "")).strip()
         return get_annotation_crop_preview(store, rel_path, workspace_dir=workspace_dir)
 
+    if action == "read_transcript":
+        conv_id = str(args.get("conversation_id", "")).strip()
+        return read_conversation_transcript(conv_id)
+
     if not item_key:
         raise ValueError("Parameter 'item_key' is required.")
 
@@ -859,6 +864,7 @@ TOOL_DEFS: dict[str, dict[str, Any]] = {
                         "add_thread",
                         "delete_thread",
                         "crop_preview",
+                        "read_transcript",
                     ],
                 },
                 "workspace_dir": {"type": ["string", "null"]},

@@ -4,6 +4,7 @@ import { callJsonTool } from "../lib/pdfLoader";
 import {
   ANNOTATION_COLORS,
   type AnnotationThread,
+  type ConversationTranscript,
   type PaperAnnotation,
 } from "../lib/types";
 
@@ -26,9 +27,7 @@ interface AnnotationsDrawerProps {
   onFollowUpInCurrentChat: (ann: PaperAnnotation) => void;
   onStartNewChatForAnnotation: (ann: PaperAnnotation) => void;
   onArchiveToAnnotation: (ann: PaperAnnotation) => void;
-  onReuseThreadAnswer: (ann: PaperAnnotation, thread: AnnotationThread) => void;
-  onCopyConversationLink: (conversationId: string) => void;
-  onSendConversationEntry: (thread: AnnotationThread) => void;
+  onReuseThreadContent: (ann: PaperAnnotation, thread: AnnotationThread, content: string) => void;
   onRefresh: () => void;
 }
 
@@ -49,16 +48,44 @@ export function AnnotationsDrawer({
   onFollowUpInCurrentChat,
   onStartNewChatForAnnotation,
   onArchiveToAnnotation,
-  onReuseThreadAnswer,
-  onCopyConversationLink,
-  onSendConversationEntry,
+  onReuseThreadContent,
   onRefresh,
 }: AnnotationsDrawerProps) {
   const [filter, setFilter] = useState<AnnotationFilter>("all");
   const [previews, setPreviews] = useState<Record<string, string>>({});
   const [commentDraft, setCommentDraft] = useState("");
   const [expandedThreads, setExpandedThreads] = useState<Record<string, boolean>>({});
+  const [transcripts, setTranscripts] = useState<Record<string, ConversationTranscript>>({});
+  const [loadingTranscripts, setLoadingTranscripts] = useState<Record<string, boolean>>({});
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  const loadTranscript = async (conversationId: string, force = false) => {
+    if (!force && transcripts[conversationId]) return;
+    setLoadingTranscripts((prev) => ({ ...prev, [conversationId]: true }));
+    try {
+      const res = await callJsonTool<ConversationTranscript>(app, "zotero_app_annotations", {
+        action: "read_transcript",
+        conversation_id: conversationId,
+      });
+      setTranscripts((prev) => ({ ...prev, [conversationId]: res }));
+    } catch {
+      setTranscripts((prev) => ({
+        ...prev,
+        [conversationId]: { conversationId, found: false, turns: [] },
+      }));
+    } finally {
+      setLoadingTranscripts((prev) => ({ ...prev, [conversationId]: false }));
+    }
+  };
+
+  const toggleThreadOpen = (thr: AnnotationThread) => {
+    const currentlyOpen = expandedThreads[thr.threadId] ?? false;
+    const nextOpen = !currentlyOpen;
+    setExpandedThreads((prev) => ({ ...prev, [thr.threadId]: nextOpen }));
+    if (nextOpen && thr.conversationId) {
+      loadTranscript(thr.conversationId);
+    }
+  };
 
   const selectedAnn = useMemo(
     () => annotations.find((a) => a.id === selectedAnnotationId) ?? null,
@@ -254,23 +281,37 @@ export function AnnotationsDrawer({
             </div>
           ) : (
             selectedAnn.threads.map((thr) => {
-              const isExpanded = expandedThreads[thr.threadId] ?? (thr.mode === "archived_qa");
+              const isExpanded = expandedThreads[thr.threadId] ?? false;
+              const convTranscript = thr.conversationId ? transcripts[thr.conversationId] : undefined;
+              const isLoadingConv = thr.conversationId ? Boolean(loadingTranscripts[thr.conversationId]) : false;
+              const reusableContent =
+                thr.answer ||
+                (convTranscript?.turns
+                  ?.filter((t) => t.role === "assistant")
+                  .slice(-1)[0]?.text ??
+                  "");
+
               return (
                 <div class="thread-card" key={thr.threadId}>
-                  <div class="thread-card-header">
-                    <div
-                      class="thread-card-title"
-                      onClick={() =>
-                        setExpandedThreads((prev) => ({ ...prev, [thr.threadId]: !isExpanded }))
-                      }
-                      title="点击展开/收起归档内容"
-                    >
+                  <div class="thread-card-header" onClick={() => toggleThreadOpen(thr)} style={{ cursor: "pointer" }}>
+                    <div class="thread-card-title" title="点击直接查看对话内容">
+                      {isExpanded ? "▾ " : "▸ "}
                       {thr.title}
                     </div>
-                    <div class="controls-group">
+                    <div class="controls-group" onClick={(e) => e.stopPropagation()}>
                       <span class={`thread-mode-pill ${thr.mode}`}>
                         {thr.mode === "archived_qa" ? "已归档" : "关联对话"}
                       </span>
+                      {thr.conversationId && isExpanded && (
+                        <button
+                          class="btn ghost"
+                          style={{ padding: "1px 5px", fontSize: "11px" }}
+                          onClick={() => loadTranscript(thr.conversationId!, true)}
+                          title="刷新最新对话内容"
+                        >
+                          ↻
+                        </button>
+                      )}
                       <button
                         class="tab-close"
                         onClick={() => onDeleteThread(selectedAnn, thr.threadId)}
@@ -281,41 +322,48 @@ export function AnnotationsDrawer({
                     </div>
                   </div>
 
-                  {thr.conversationId && (
-                    <div class="thread-conv-row">
-                      <span class="annot-id-pill" title={`conversation://${thr.conversationId}`}>
-                        💬 {thr.conversationId.slice(0, 8)}
-                      </span>
-                      <button
-                        class="btn ghost"
-                        style={{ padding: "2px 6px", fontSize: "11px" }}
-                        onClick={() => onCopyConversationLink(thr.conversationId!)}
-                        title="复制 conversation:// 链接"
-                      >
-                        复制链接
-                      </button>
-                      {canSendMessage && (
-                        <button
-                          class="btn ghost"
-                          style={{ padding: "2px 6px", fontSize: "11px" }}
-                          onClick={() => onSendConversationEntry(thr)}
-                          title="在聊天中发送可点击的 conversation:// 跳转入口"
-                        >
-                          发送跳转入口
-                        </button>
-                      )}
+                  {!isExpanded && (
+                    <div class="thread-collapsed-hint" onClick={() => toggleThreadOpen(thr)}>
+                      点击直接查看对话内容{thr.conversationId ? ` (#${thr.conversationId.slice(0, 8)})` : ""}
                     </div>
                   )}
 
-                  {thr.answer && isExpanded && <div class="thread-answer-body">{thr.answer}</div>}
-                  {thr.answer && !isExpanded && (
-                    <div
-                      class="thread-collapsed-hint"
-                      onClick={() =>
-                        setExpandedThreads((prev) => ({ ...prev, [thr.threadId]: true }))
-                      }
-                    >
-                      点击展开归档回答（{thr.answer.length} 字）...
+                  {isExpanded && (
+                    <div class="thread-detail-body">
+                      {thr.answer && (
+                        <div class="thread-summary-box">
+                          <div class="thread-sub-label">📌 归档结论</div>
+                          <div class="thread-answer-body">{thr.answer}</div>
+                        </div>
+                      )}
+
+                      {thr.conversationId && (
+                        <div class="thread-transcript-box">
+                          <div class="thread-sub-label">
+                            💬 完整对话记录 ({thr.conversationId.slice(0, 8)})
+                          </div>
+                          {isLoadingConv ? (
+                            <div style={{ fontSize: "11.5px", color: "var(--text-tertiary)", padding: "4px 0" }}>
+                              正在读取对话内容...
+                            </div>
+                          ) : convTranscript && convTranscript.found && convTranscript.turns.length > 0 ? (
+                            <div class="transcript-turns">
+                              {convTranscript.turns.map((turn, idx) => (
+                                <div key={idx} class={`transcript-turn ${turn.role}`}>
+                                  <div class="transcript-role">
+                                    {turn.role === "user" ? "你" : "Antigravity"}
+                                  </div>
+                                  <div class="transcript-text">{turn.text}</div>
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            <div style={{ fontSize: "11.5px", color: "var(--text-tertiary)", padding: "4px 0" }}>
+                              暂未读取到新回复（后台对话可能仍在生成中，点击右上角 ↻ 刷新）。
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -333,12 +381,12 @@ export function AnnotationsDrawer({
                     <span style={{ fontSize: "10.5px", color: "var(--text-tertiary)" }}>
                       {thr.updatedAt.replace("T", " ").slice(0, 16)}
                     </span>
-                    {thr.answer && canUpdateContext && (
+                    {reusableContent && canUpdateContext && (
                       <button
                         class="btn ghost"
                         style={{ padding: "2px 6px", fontSize: "11px" }}
-                        onClick={() => onReuseThreadAnswer(selectedAnn, thr)}
-                        title="将此段对话结论挂载到输入框"
+                        onClick={() => onReuseThreadContent(selectedAnn, thr, reusableContent)}
+                        title="将此段对话结论挂载到当前对话输入框继续追问"
                       >
                         + 复用结论
                       </button>

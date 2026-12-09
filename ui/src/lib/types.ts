@@ -93,6 +93,18 @@ export const ANNOTATION_COLORS = [
   { hex: "#ff6666", name: "珊瑚红" },
 ] as const;
 
+export interface TranscriptTurn {
+  role: "user" | "assistant";
+  text: string;
+  createdAt: string;
+}
+
+export interface ConversationTranscript {
+  conversationId: string;
+  found: boolean;
+  turns: TranscriptTurn[];
+}
+
 export interface AnnotationThread {
   threadId: string;
   title: string;

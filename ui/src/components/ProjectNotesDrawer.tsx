@@ -16,6 +16,7 @@ interface ProjectNotesDrawerProps {
   onOpenMarkdownFile: (uri: string) => void;
   onJumpToAnchor: (attachmentLabel: string | null, page: number) => void;
   onAttachArchivedQA: (entry: ArchivedQAEntry) => void;
+  onOpenAnnotation?: (annotationId: string) => void;
   onClose: () => void;
 }
 
@@ -32,6 +33,7 @@ export function ProjectNotesDrawer({
   onOpenMarkdownFile,
   onJumpToAnchor,
   onAttachArchivedQA,
+  onOpenAnnotation,
   onClose,
 }: ProjectNotesDrawerProps) {
   const [previews, setPreviews] = useState<Record<string, string>>({});
@@ -64,7 +66,7 @@ export function ProjectNotesDrawer({
   }, [app, workspaceDir, notes]);
 
   return (
-    <aside class="drawer right">
+    <>
       <div class="drawer-header">
         <span>本项目笔记</span>
         <div class="controls-group">
@@ -152,6 +154,18 @@ export function ProjectNotesDrawer({
                       alt="Archived crop"
                     />
                   )}
+                  {entry.annotationId && onOpenAnnotation && (
+                    <div class="qa-meta-pills">
+                      <button
+                        class="btn ghost"
+                        style={{ padding: "2px 6px", fontSize: "11px" }}
+                        onClick={() => onOpenAnnotation(entry.annotationId!)}
+                        title="查看对应 PDF 批注与完整对话记录"
+                      >
+                        🔖 查看批注与对话
+                      </button>
+                    </div>
+                  )}
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "6px" }}>
                     <span style={{ fontSize: "10.5px", color: "var(--text-tertiary)" }}>{entry.timestamp}</span>
                     {canUpdateContext && (
@@ -171,6 +185,6 @@ export function ProjectNotesDrawer({
           </>
         )}
       </div>
-    </aside>
+    </>
   );
 }

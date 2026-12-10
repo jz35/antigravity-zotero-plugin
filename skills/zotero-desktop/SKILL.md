@@ -41,14 +41,16 @@ Use the `zotero-desktop` MCP server tools (`zotero_*`) to browse libraries, open
   2. If broader surrounding context is needed, call `zotero_read_paper_fulltext(item_key="...", attachment_key="...", start_page=p-1, end_page=p+1)`.
   3. When comparing against or modifying the current project, inspect the relevant workspace files directly and cite concrete file paths and line numbers.
 
-### 3. On-Demand Archiving into `<workspace>/papers/`
-- Do **not** archive trivial follow-up turns automatically. Archive when the user asks (e.g., *"归档一下"*, *"记到项目笔记里"*) or clicks **「归档上次问答」** in the reader.
+### 3. Auto-Archiving Annotated Q&As & On-Demand Archiving into `<workspace>/papers/`
+- **With `Annotation ID` (automatic)**: Whenever a user message contains `[Zotero Paper Context]` with an `Annotation ID`, automatically call `zotero_archive_paper_note` after answering (passing `annotation_id`, current `conversation_id`, and `conversation_title`) so the conversation is automatically bound to the PDF highlight/crop and updated in-place on follow-up turns.
+- **Without `Annotation ID` (on-demand)**: Archive when the user asks (e.g., *"归档一下"*, *"记到项目笔记里"*) or clicks **「归档上次问答」** in the reader.
 - Call `zotero_archive_paper_note` with:
   - `workspace_dir`: current active project root path
   - `item_key`: Zotero 8-character paper key
   - `question` & `answer`: concise question title and distilled Markdown conclusion
   - `excerpt`, `page`, `attachment_label` (`main` / `supp` / etc.) when anchored to a specific PDF location
   - `crop_id` or `crop_path` if the Q&A referenced a staged PDF crop PNG (it will be copied into `papers/assets/<citekey>/`)
+  - `annotation_id` if `[Zotero Paper Context]` or the prompt includes an `Annotation ID` (`ann_*` or `zotero:*`), plus `conversation_id` and concise `conversation_title` so the archived Q&A and clickable `conversation://` link attach to that PDF annotation's thread list
   - `summary_bullet`: optional key takeaway or hyperparameter bullet for Section 1
   - `experiment_note` & `code_links`: optional reproduction findings and linked workspace code paths for Section 2 and `papers/INDEX.md`
   - `one_line_summary`: optional short summary for `papers/INDEX.md`

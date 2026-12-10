@@ -1,7 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { PDFDocumentProxy, PageViewport } from "pdfjs-dist";
 import { pdfjsLib } from "../lib/pdfLoader";
-import type { ActiveSelection, HighlightRect, ZoteroAnnotation } from "../lib/types";
+import type { ActiveSelection, HighlightRect, PaperAnnotation, ZoteroAnnotation } from "../lib/types";
+
+export interface SelectedAnnotationEvent {
+  id: string;
+  source: "local" | "zotero";
+  zoteroAnnotation?: ZoteroAnnotation;
+  localAnnotation?: PaperAnnotation;
+}
 
 interface PdfViewportProps {
   pdfDoc: PDFDocumentProxy | null;
@@ -9,14 +16,19 @@ interface PdfViewportProps {
   cropMode: boolean;
   jumpRequest: { page: number; seq: number } | null;
   annotations: ZoteroAnnotation[];
+  localAnnotations: PaperAnnotation[];
+  zoteroThreadsByKey: Record<string, number>;
+  focusedAnnotationId: string | null;
   attachmentLabel: string;
   attachmentKey: string | null;
   activeSelection: ActiveSelection | null;
   onCurrentPageChange: (page: number) => void;
+  onSelectAnnotation: (payload: SelectedAnnotationEvent) => void;
   onTextSelected: (payload: {
     page: number;
     text: string;
     highlightRects: HighlightRect[];
+    pdfRects: number[][];
     x: number;
     y: number;
   }) => void;
@@ -24,6 +36,7 @@ interface PdfViewportProps {
     page: number;
     pngDataUrl: string;
     highlightRects: HighlightRect[];
+    pdfRects: number[][];
     x: number;
     y: number;
   }) => void;
@@ -35,17 +48,84 @@ interface PageCardProps {
   zoom: number;
   cropMode: boolean;
   pageAnnotations: ZoteroAnnotation[];
+  pageLocalAnnotations: PaperAnnotation[];
+  zoteroThreadsByKey: Record<string, number>;
+  focusedAnnotationId: string | null;
   activeSelectionRects: HighlightRect[] | null;
+  onViewportReady: (pageNumber: number, viewport: PageViewport) => void;
+  onSelectAnnotation: (payload: SelectedAnnotationEvent) => void;
   onRegionCropped: (payload: {
     page: number;
     pngDataUrl: string;
     highlightRects: HighlightRect[];
+    pdfRects: number[][];
     x: number;
     y: number;
   }) => void;
 }
 
 const EMPTY_ANNOTATIONS: ZoteroAnnotation[] = [];
+const EMPTY_LOCAL_ANNOTATIONS: PaperAnnotation[] = [];
+
+function rectToPdfCoords(viewport: PageViewport, r: HighlightRect): number[] {
+  const p1 = viewport.convertToPdfPoint(r.left, r.top);
+  const p2 = viewport.convertToPdfPoint(r.left + r.width, r.top + r.height);
+  return [
+    Math.min(p1[0], p2[0]),
+    Math.min(p1[1], p2[1]),
+    Math.max(p1[0], p2[0]),
+    Math.max(p1[1], p2[1]),
+  ];
+}
+
+function mergeSelectionRects(raw: HighlightRect[], maxW: number, maxH: number): HighlightRect[] {
+  const clamped = raw
+    .map((r) => {
+      const left = Math.max(0, Math.min(maxW, r.left));
+      const top = Math.max(0, Math.min(maxH, r.top));
+      const right = Math.max(left, Math.min(maxW, r.left + r.width));
+      const bottom = Math.max(top, Math.min(maxH, r.top + r.height));
+      return { left, top, width: right - left, height: bottom - top };
+    })
+    .filter((r) => r.width >= 1.5 && r.height >= 2);
+
+  clamped.sort((a, b) => a.top - b.top || a.left - b.left);
+  const merged: HighlightRect[] = [];
+  for (const r of clamped) {
+    const prev = merged[merged.length - 1];
+    if (prev) {
+      const overlapY = Math.min(prev.top + prev.height, r.top + r.height) - Math.max(prev.top, r.top);
+      const minH = Math.min(prev.height, r.height);
+      const sameLine = minH > 0 && overlapY / minH >= 0.55;
+      const horizGap = r.left - (prev.left + prev.width);
+      if (sameLine && horizGap <= 4) {
+        const left = Math.min(prev.left, r.left);
+        const top = Math.min(prev.top, r.top);
+        const right = Math.max(prev.left + prev.width, r.left + r.width);
+        const bottom = Math.max(prev.top + prev.height, r.top + r.height);
+        prev.left = left;
+        prev.top = top;
+        prev.width = right - left;
+        prev.height = bottom - top;
+        continue;
+      }
+    }
+    merged.push({ ...r });
+  }
+  return merged;
+}
+
+interface GroupedHighlight {
+  id: string;
+  source: "zotero" | "local";
+  kind: "text" | "crop";
+  color: string;
+  title: string;
+  threadCount: number;
+  rects: HighlightRect[];
+  zoteroAnn?: ZoteroAnnotation;
+  localAnn?: PaperAnnotation;
+}
 
 function PdfPageCard({
   pdfDoc,
@@ -53,7 +133,12 @@ function PdfPageCard({
   zoom,
   cropMode,
   pageAnnotations,
+  pageLocalAnnotations,
+  zoteroThreadsByKey,
+  focusedAnnotationId,
   activeSelectionRects,
+  onViewportReady,
+  onSelectAnnotation,
   onRegionCropped,
 }: PageCardProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -64,9 +149,7 @@ function PdfPageCard({
   const [visible, setVisible] = useState(pageNumber <= 2);
   const [dims, setDims] = useState<{ width: number; height: number }>({ width: 620, height: 840 });
   const [renderSeq, setRenderSeq] = useState(0);
-  const [highlightBoxes, setHighlightBoxes] = useState<
-    Array<{ key: string; left: number; top: number; width: number; height: number; color: string; title: string }>
-  >([]);
+  const [annotGroups, setAnnotGroups] = useState<GroupedHighlight[]>([]);
   const [dragBox, setDragBox] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
 
   useEffect(() => {
@@ -90,12 +173,14 @@ function PdfPageCard({
     if (!visible) return;
     let cancelled = false;
     let renderTask: { cancel: () => void; promise: Promise<void> } | null = null;
+    let textLayerTask: { cancel: () => void } | null = null;
 
     (async () => {
       const page = await pdfDoc.getPage(pageNumber);
       if (cancelled) return;
       const viewport = page.getViewport({ scale: zoom });
       viewportRef.current = viewport;
+      onViewportReady(pageNumber, viewport);
       setDims({ width: viewport.width, height: viewport.height });
 
       const canvas = canvasRef.current;
@@ -124,20 +209,21 @@ function PdfPageCard({
       const textLayerDiv = textLayerRef.current;
       if (textLayerDiv) {
         textLayerDiv.innerHTML = "";
+        textLayerDiv.style.setProperty("--scale-factor", String(zoom));
         const textContent = await page.getTextContent();
         if (cancelled) return;
-        for (const rawItem of textContent.items) {
-          const item = rawItem as { str?: string; transform?: number[] };
-          if (!item.str || !item.transform) continue;
-          const tx = pdfjsLib.Util.transform(viewport.transform, item.transform);
-          const fontHeight = Math.hypot(tx[2], tx[3]) || 12;
-          const span = document.createElement("span");
-          span.textContent = item.str;
-          span.style.left = `${tx[4]}px`;
-          span.style.top = `${tx[5] - fontHeight}px`;
-          span.style.fontSize = `${fontHeight}px`;
-          textLayerDiv.appendChild(span);
+        const tl = new pdfjsLib.TextLayer({
+          textContentSource: textContent,
+          container: textLayerDiv,
+          viewport,
+        });
+        textLayerTask = tl;
+        try {
+          await tl.render();
+        } catch {
+          return;
         }
+        if (cancelled) return;
       }
       if (!cancelled) {
         setRenderSeq((s) => s + 1);
@@ -147,51 +233,90 @@ function PdfPageCard({
     return () => {
       cancelled = true;
       renderTask?.cancel();
+      textLayerTask?.cancel();
     };
   }, [pdfDoc, pageNumber, zoom, visible]);
 
-  // Effect 2: Compute Zotero native highlight overlay boxes independently without clearing the text layer.
+  // Effect 2: Compute grouped Zotero native & local sidecar highlight overlays with uniform opacity.
   useEffect(() => {
     const viewport = viewportRef.current;
-    if (!viewport || pageAnnotations.length === 0) {
-      setHighlightBoxes([]);
+    if (!viewport || (pageAnnotations.length === 0 && pageLocalAnnotations.length === 0)) {
+      setAnnotGroups([]);
       return;
     }
-    const boxes: Array<{
-      key: string;
-      left: number;
-      top: number;
-      width: number;
-      height: number;
-      color: string;
-      title: string;
-    }> = [];
+
+    const groups: GroupedHighlight[] = [];
+
     for (const ann of pageAnnotations) {
-      const rects = ann.position?.rects;
-      if (!rects) continue;
-      rects.forEach((r, idx) => {
+      const rawRects = ann.position?.rects;
+      if (!rawRects || rawRects.length === 0) continue;
+      const rects: HighlightRect[] = [];
+      for (const r of rawRects) {
         const vr = viewport.convertToViewportRectangle(r);
         const left = Math.min(vr[0], vr[2]);
         const top = Math.min(vr[1], vr[3]);
         const width = Math.abs(vr[2] - vr[0]);
         const height = Math.abs(vr[3] - vr[1]);
         if (width > 1 && height > 1) {
-          boxes.push({
-            key: `${ann.annotationKey}-${idx}`,
-            left,
-            top,
-            width,
-            height,
-            color: ann.color || "#ffd400",
-            title: [ann.comment ? `批注: ${ann.comment}` : "", ann.text ? `原文: ${ann.text}` : ""]
-              .filter(Boolean)
-              .join("\n"),
-          });
+          rects.push({ left, top, width, height });
         }
+      }
+      if (rects.length === 0) continue;
+      const threadCount = zoteroThreadsByKey[ann.annotationKey.toUpperCase()] || 0;
+      groups.push({
+        id: `zotero:${ann.annotationKey.toUpperCase()}`,
+        source: "zotero",
+        kind: "text",
+        color: ann.color || "#ffd400",
+        title: [
+          ann.comment ? `批注: ${ann.comment}` : "",
+          ann.text ? `原文: ${ann.text}` : "",
+          threadCount > 0 ? `已关联 ${threadCount} 段对话` : "点击可关联对话",
+        ]
+          .filter(Boolean)
+          .join("\n"),
+        threadCount,
+        rects,
+        zoteroAnn: ann,
       });
     }
-    setHighlightBoxes(boxes);
-  }, [renderSeq, pageAnnotations]);
+
+    for (const ann of pageLocalAnnotations) {
+      const rawRects = ann.rects || [];
+      if (rawRects.length === 0) continue;
+      const rects: HighlightRect[] = [];
+      for (const r of rawRects) {
+        if (!Array.isArray(r) || r.length !== 4) continue;
+        const vr = viewport.convertToViewportRectangle(r);
+        const left = Math.min(vr[0], vr[2]);
+        const top = Math.min(vr[1], vr[3]);
+        const width = Math.abs(vr[2] - vr[0]);
+        const height = Math.abs(vr[3] - vr[1]);
+        if (width > 1 && height > 1) {
+          rects.push({ left, top, width, height });
+        }
+      }
+      if (rects.length === 0) continue;
+      groups.push({
+        id: ann.id,
+        source: "local",
+        kind: ann.kind,
+        color: ann.color || "#ffd400",
+        title: [
+          ann.comment ? `备注: ${ann.comment}` : "",
+          ann.text ? `原文: ${ann.text}` : ann.kind === "crop" ? "框选区域" : "",
+          ann.threads.length > 0 ? `已关联 ${ann.threads.length} 段对话` : "点击查看批注",
+        ]
+          .filter(Boolean)
+          .join("\n"),
+        threadCount: ann.threads.length,
+        rects,
+        localAnn: ann,
+      });
+    }
+
+    setAnnotGroups(groups);
+  }, [renderSeq, pageAnnotations, pageLocalAnnotations, zoteroThreadsByKey]);
 
   const handleMouseDown = (e: MouseEvent) => {
     if (!cropMode || !wrapRef.current) return;
@@ -241,10 +366,15 @@ function PdfPageCard({
       out.width,
       out.height,
     );
+    const vp = viewportRef.current;
+    const hr: HighlightRect = { left, top, width, height };
+    const pdfRects = vp ? [rectToPdfCoords(vp, hr)] : [];
+
     onRegionCropped({
       page: pageNumber,
       pngDataUrl: out.toDataURL("image/png"),
-      highlightRects: [{ left, top, width, height }],
+      highlightRects: [hr],
+      pdfRects,
       x: e.clientX,
       y: e.clientY + 10,
     });
@@ -276,20 +406,78 @@ function PdfPageCard({
         style={{ pointerEvents: cropMode ? "none" : "auto" }}
       />
       <div class="pdf-annot-layer">
-        {highlightBoxes.map((box) => (
-          <div
-            key={box.key}
-            class="zotero-highlight-rect"
-            style={{
-              left: `${box.left}px`,
-              top: `${box.top}px`,
-              width: `${box.width}px`,
-              height: `${box.height}px`,
-              backgroundColor: box.color,
-            }}
-            title={box.title}
-          />
-        ))}
+        {annotGroups.map((group) => {
+          const isFocused = focusedAnnotationId === group.id;
+          const first = group.rects[0];
+          const handleClick = (e: MouseEvent) => {
+            e.stopPropagation();
+            onSelectAnnotation({
+              id: group.id,
+              source: group.source,
+              zoteroAnnotation: group.zoteroAnn,
+              localAnnotation: group.localAnn,
+            });
+          };
+
+          return (
+            <div key={group.id} class="annot-group-wrapper">
+              <div
+                class={
+                  group.kind === "crop"
+                    ? "annot-crop-group"
+                    : `annot-highlight-group ${isFocused ? "focused-annot-group" : ""}`
+                }
+              >
+                {group.rects.map((r, idx) => (
+                  <div
+                    key={`${group.id}-${idx}`}
+                    class={
+                      group.kind === "crop"
+                        ? `local-crop-box ${isFocused ? "focused-annot-pulse" : ""}`
+                        : "annot-highlight-rect"
+                    }
+                    style={
+                      group.kind === "crop"
+                        ? {
+                            left: `${r.left}px`,
+                            top: `${r.top}px`,
+                            width: `${r.width}px`,
+                            height: `${r.height}px`,
+                            borderColor: group.color,
+                            backgroundColor: `${group.color}1a`,
+                          }
+                        : {
+                            left: `${r.left}px`,
+                            top: `${r.top}px`,
+                            width: `${r.width}px`,
+                            height: `${r.height}px`,
+                            backgroundColor: group.color,
+                          }
+                    }
+                    title={group.title}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onClick={handleClick}
+                  />
+                ))}
+              </div>
+              {group.threadCount > 0 && first && (
+                <button
+                  type="button"
+                  class="annot-thread-badge"
+                  style={{
+                    left: `${Math.max(4, first.left + first.width - 14)}px`,
+                    top: `${Math.max(2, first.top - 15)}px`,
+                  }}
+                  title={`${group.threadCount} 段关联对话（点击查看）`}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={handleClick}
+                >
+                  💬 {group.threadCount}
+                </button>
+              )}
+            </div>
+          );
+        })}
       </div>
       {activeSelectionRects && activeSelectionRects.length > 0 && (
         <div class="pdf-selection-layer">
@@ -328,13 +516,22 @@ export function PdfViewport({
   cropMode,
   jumpRequest,
   annotations,
+  localAnnotations,
+  zoteroThreadsByKey,
+  focusedAnnotationId,
   attachmentKey,
   activeSelection,
   onCurrentPageChange,
+  onSelectAnnotation,
   onTextSelected,
   onRegionCropped,
 }: PdfViewportProps) {
   const stageRef = useRef<HTMLDivElement>(null);
+  const viewportsRef = useRef<Map<number, PageViewport>>(new Map());
+
+  const handleViewportReady = (pno: number, vp: PageViewport) => {
+    viewportsRef.current.set(pno, vp);
+  };
 
   // Memoize per-page annotations so PdfPageCard receives stable array references across re-renders
   const annotationsByPage = useMemo(() => {
@@ -353,6 +550,20 @@ export function PdfViewport({
     }
     return map;
   }, [annotations, attachmentKey]);
+
+  const localAnnotationsByPage = useMemo(() => {
+    const map = new Map<number, PaperAnnotation[]>();
+    for (const a of localAnnotations) {
+      if (a.source !== "local") continue;
+      if (attachmentKey && a.attachmentKey && a.attachmentKey.toUpperCase() !== attachmentKey.toUpperCase()) {
+        continue;
+      }
+      const list = map.get(a.page);
+      if (list) list.push(a);
+      else map.set(a.page, [a]);
+    }
+    return map;
+  }, [localAnnotations, attachmentKey]);
 
   useEffect(() => {
     if (!jumpRequest || !stageRef.current) return;
@@ -394,8 +605,9 @@ export function PdfViewport({
     }
     const pageNum = pageEl ? parseInt(pageEl.dataset.page || "1", 10) || 1 : 1;
 
-    // Capture exact visual highlight rects relative to the page wrapper so the highlight stays visible
-    const highlightRects: HighlightRect[] = [];
+    // Capture exact visual highlight rects relative to the page wrapper, merged per line
+    const rawRects: HighlightRect[] = [];
+    let highlightRects: HighlightRect[] = [];
     if (pageEl) {
       const pageBox = pageEl.getBoundingClientRect();
       const range = sel.getRangeAt(0);
@@ -403,16 +615,20 @@ export function PdfViewport({
       for (let i = 0; i < clientRects.length; i++) {
         const r = clientRects[i];
         if (r.width < 1 || r.height < 1) continue;
-        highlightRects.push({
+        rawRects.push({
           left: r.left - pageBox.left,
           top: r.top - pageBox.top,
           width: r.width,
           height: r.height,
         });
       }
+      highlightRects = mergeSelectionRects(rawRects, pageBox.width, pageBox.height);
     }
 
-    onTextSelected({ page: pageNum, text, highlightRects, x: e.clientX, y: e.clientY + 12 });
+    const vp = viewportsRef.current.get(pageNum);
+    const pdfRects = vp ? highlightRects.map((hr) => rectToPdfCoords(vp, hr)) : [];
+
+    onTextSelected({ page: pageNum, text, highlightRects, pdfRects, x: e.clientX, y: e.clientY + 12 });
   };
 
   if (!pdfDoc) {
@@ -431,9 +647,14 @@ export function PdfViewport({
           zoom={zoom}
           cropMode={cropMode}
           pageAnnotations={annotationsByPage.get(pno) ?? EMPTY_ANNOTATIONS}
+          pageLocalAnnotations={localAnnotationsByPage.get(pno) ?? EMPTY_LOCAL_ANNOTATIONS}
+          zoteroThreadsByKey={zoteroThreadsByKey}
+          focusedAnnotationId={focusedAnnotationId}
           activeSelectionRects={
             activeSelection && activeSelection.page === pno ? activeSelection.highlightRects ?? null : null
           }
+          onViewportReady={handleViewportReady}
+          onSelectAnnotation={onSelectAnnotation}
           onRegionCropped={onRegionCropped}
         />
       ))}

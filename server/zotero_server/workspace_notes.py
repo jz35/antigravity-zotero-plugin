@@ -339,6 +339,9 @@ def archive_paper_note(
     experiment_note: str | None = None,
     code_links: list[str] | None = None,
     one_line_summary: str | None = None,
+    annotation_id: str | None = None,
+    conversation_id: str | None = None,
+    conversation_title: str | None = None,
 ) -> dict[str, Any]:
     """Create or update papers/<citekey>.md, assets/, INDEX.md, and references.bib."""
     pdir = _papers_dir(workspace_dir)
@@ -436,6 +439,14 @@ def archive_paper_note(
         q_title = (question or "精读笔记").strip().replace("\n", " ")
         anchor_suffix = f" `{anchor}`" if anchor else ""
         qa_lines = [f"### [{now_stamp}] {q_title}{anchor_suffix}"]
+        meta_parts: list[str] = []
+        if annotation_id and annotation_id.strip():
+            meta_parts.append(f"**关联批注**：`{annotation_id.strip()}`")
+        if conversation_id and conversation_id.strip():
+            conv_label = (conversation_title or q_title or "打开关联对话").strip().replace("]", "\\]").replace("\n", " ")
+            meta_parts.append(f"**对话入口**：[{conv_label}](conversation://{conversation_id.strip()})")
+        if meta_parts:
+            qa_lines.append(f"> {' · '.join(meta_parts)}")
         if excerpt and excerpt.strip():
             ex_lines = [f"> {ln}" for ln in excerpt.strip().splitlines()]
             ex_hdr = f"> **原文摘录 / 选区** (`{anchor}`)：" if anchor else "> **原文摘录 / 选区**："
@@ -454,7 +465,26 @@ def archive_paper_note(
             qa_lines.append(f"**关联代码**：{links_md}")
 
         block = "\n".join(qa_lines)
-        qa_sec = f"{qa_sec}\n\n{block}".strip() if qa_sec else block
+        replaced = False
+        if qa_sec and annotation_id and annotation_id.strip() and conversation_id and conversation_id.strip():
+            # Upsert in-place if an entry for the exact same (annotation_id, conversation_id) already exists
+            raw_chunks = re.split(r"(?m)^(?=###\s+)", qa_sec)
+            target_ann = f"`{annotation_id.strip()}`"
+            target_conv = f"(conversation://{conversation_id.strip()})"
+            new_chunks: list[str] = []
+            for ch in raw_chunks:
+                ch_s = ch.strip()
+                if not ch_s:
+                    continue
+                if not replaced and target_ann in ch_s and target_conv in ch_s:
+                    new_chunks.append(block)
+                    replaced = True
+                else:
+                    new_chunks.append(ch_s)
+            if replaced:
+                qa_sec = "\n\n".join(new_chunks).strip()
+        if not replaced:
+            qa_sec = f"{qa_sec}\n\n{block}".strip() if qa_sec else block
 
     full_md = _assemble_note(meta, title_header, sum_sec, exp_sec, qa_sec)
     note_path.write_text(full_md, encoding="utf-8")
@@ -531,6 +561,13 @@ def parse_paper_note_file(note_path: Path) -> dict[str, Any]:
             img_match = re.search(r"!\[[^\]]*\]\(([^)]+)\)", rest)
             image_rel = img_match.group(1).strip() if img_match else None
 
+            ann_match = re.search(r"\*\*关联批注\*\*：\s*`([^`]+)`", rest)
+            ann_id = ann_match.group(1).strip() if ann_match else None
+
+            conv_match = re.search(r"\*\*对话入口\*\*：\s*\[((?:\\\]|[^\]])*)\]\(conversation://([^)]+)\)", rest)
+            conv_title = conv_match.group(1).replace("\\]", "]").strip() if conv_match else None
+            conv_id = conv_match.group(2).strip() if conv_match else None
+
             qa_entries.append(
                 {
                     "timestamp": timestamp,
@@ -538,6 +575,9 @@ def parse_paper_note_file(note_path: Path) -> dict[str, Any]:
                     "attachmentLabel": att_label,
                     "page": page_num,
                     "imageRelPath": image_rel,
+                    "annotationId": ann_id,
+                    "conversationId": conv_id,
+                    "conversationTitle": conv_title,
                     "body": rest,
                 }
             )

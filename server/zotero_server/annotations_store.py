@@ -135,6 +135,7 @@ def _read_store_doc(paths: dict[str, Any], library_id: int | None = None) -> dic
                     "version": int(raw.get("version", 1)),
                     "itemKey": str(raw.get("itemKey") or paths["itemKey"]).upper(),
                     "citekey": str(raw.get("citekey") or paths["citekey"]),
+                    "title": raw.get("title"),
                     "libraryID": raw.get("libraryID", library_id),
                     "updatedAt": raw.get("updatedAt") or _now_iso(),
                     "annotations": anns if isinstance(anns, list) else [],
@@ -146,6 +147,7 @@ def _read_store_doc(paths: dict[str, Any], library_id: int | None = None) -> dic
         "version": 1,
         "itemKey": paths["itemKey"],
         "citekey": paths["citekey"],
+        "title": None,
         "libraryID": library_id,
         "updatedAt": _now_iso(),
         "annotations": [],
@@ -269,6 +271,8 @@ def create_local_annotation(
     )
     doc = _read_store_doc(paths, library_id=item_detail.get("libraryID"))
     doc["citekey"] = paths["citekey"]
+    if item_detail.get("title"):
+        doc["title"] = str(item_detail["title"])
     if item_detail.get("libraryID") is not None:
         doc["libraryID"] = item_detail.get("libraryID")
 
@@ -340,6 +344,8 @@ def ensure_zotero_annotation_anchor(
     )
     doc = _read_store_doc(paths, library_id=item_detail.get("libraryID"))
     doc["citekey"] = paths["citekey"]
+    if item_detail.get("title"):
+        doc["title"] = str(item_detail["title"])
     if item_detail.get("libraryID") is not None:
         doc["libraryID"] = item_detail.get("libraryID")
 
@@ -671,4 +677,73 @@ def read_conversation_transcript(
         "conversationId": cid,
         "found": True,
         "turns": turns,
+    }
+
+
+def list_all_papers_annotations(
+    store: ZoteroStore,
+    *,
+    workspace_dir: str | Path | None = None,
+    title_lookup: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """List annotations grouped across all annotated papers in the active project or local store."""
+    ws = _clean_workspace(workspace_dir)
+    if ws is not None:
+        scope = "project"
+        ann_dir = ws / "papers" / "annotations"
+        assets_root = (ws / "papers" / "assets").resolve()
+    else:
+        scope = "local"
+        ann_dir = store.plugin_data_dir / "annotations"
+        assets_root = (ann_dir / "assets").resolve()
+
+    papers: list[dict[str, Any]] = []
+    total_annotations = 0
+    total_threads = 0
+
+    if ann_dir.is_dir():
+        for jf in sorted(ann_dir.glob("*.json")):
+            try:
+                raw = json.loads(jf.read_text(encoding="utf-8", errors="replace"))
+            except Exception:
+                continue
+            if not isinstance(raw, dict):
+                continue
+            anns_raw = raw.get("annotations")
+            if not isinstance(anns_raw, list) or len(anns_raw) == 0:
+                continue
+
+            item_key = str(raw.get("itemKey") or jf.stem).strip().upper()
+            citekey = str(raw.get("citekey") or jf.stem).strip()
+            paths_stub = {"assetsRoot": assets_root}
+            hydrated = [_hydrate_annotation(a, paths_stub) for a in anns_raw if isinstance(a, dict)]
+            if not hydrated:
+                continue
+
+            thr_count = sum(len(a.get("threads") or []) for a in hydrated)
+            total_annotations += len(hydrated)
+            total_threads += thr_count
+
+            raw_title = str(raw.get("title") or "").strip()
+            resolved_title = raw_title or (title_lookup or {}).get(item_key) or citekey
+            papers.append(
+                {
+                    "itemKey": item_key,
+                    "libraryID": raw.get("libraryID"),
+                    "citekey": citekey,
+                    "title": resolved_title,
+                    "updatedAt": str(raw.get("updatedAt") or ""),
+                    "annotationCount": len(hydrated),
+                    "threadCount": thr_count,
+                    "annotations": hydrated,
+                }
+            )
+
+    papers.sort(key=lambda p: p.get("updatedAt") or "", reverse=True)
+    return {
+        "storageScope": scope,
+        "totalPapers": len(papers),
+        "totalAnnotations": total_annotations,
+        "totalThreads": total_threads,
+        "papers": papers,
     }

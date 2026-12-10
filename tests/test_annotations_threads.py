@@ -22,6 +22,7 @@ from zotero_server.annotations_store import (  # noqa: E402
     delete_annotation_thread,
     ensure_zotero_annotation_anchor,
     get_annotation_crop_preview,
+    list_all_papers_annotations,
     load_paper_annotations,
     read_conversation_transcript,
     update_annotation,
@@ -479,6 +480,156 @@ class AnnotationsThreadsTests(unittest.TestCase):
             # Invalid ID rejected
             with self.assertRaises(ValueError):
                 read_conversation_transcript("../evil", app_data_dir=app_data)
+
+    def test_list_all_papers_annotations_and_drawer_width_state(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            zotero_dir = root / "zotero"
+            zotero_dir.mkdir()
+            build_mock_zotero_dir(zotero_dir)
+
+            workspace = root / "multi_paper_ws"
+            workspace.mkdir()
+            plugin_data = root / "plugin_data"
+
+            store = ZoteroStore(
+                config={"dataDir": str(zotero_dir), "source": "test", "httpPort": 23119},
+                plugin_data_dir=plugin_data,
+            )
+            try:
+                # Paper 1 via RPC (exists in mock Zotero DB)
+                p1_ann = _rpc(
+                    store,
+                    "zotero_app_annotations",
+                    {
+                        "action": "create",
+                        "workspace_dir": str(workspace),
+                        "item_key": "PAPER001",
+                        "kind": "text",
+                        "page": 1,
+                        "rects": [[10, 20, 100, 40]],
+                        "text": "Paper 1 highlight",
+                    },
+                    req_id=30,
+                )
+                ann1_id = json.loads(p1_ann["result"]["content"][0]["text"])["annotation"]["id"]
+                _rpc(
+                    store,
+                    "zotero_app_annotations",
+                    {
+                        "action": "add_thread",
+                        "workspace_dir": str(workspace),
+                        "item_key": "PAPER001",
+                        "annotation_id": ann1_id,
+                        "title": "Thread on Paper 1",
+                        "mode": "linked_chat",
+                        "conversation_id": "conv-aaaa-1111",
+                    },
+                    req_id=31,
+                )
+
+                # Paper 2 directly via store helper (simulates a second annotated paper in project)
+                item2 = {
+                    "key": "PAPER002",
+                    "libraryID": 1,
+                    "citekey": "smith2026memory",
+                    "title": "Long-Horizon Memory Agents",
+                }
+                p2_ann = create_local_annotation(
+                    store,
+                    item2,
+                    kind="text",
+                    page=3,
+                    rects=[[30, 50, 200, 70]],
+                    text="Paper 2 highlight",
+                    workspace_dir=workspace,
+                )
+                add_annotation_thread(
+                    store,
+                    "PAPER002",
+                    p2_ann["annotation"]["id"],
+                    title="Thread A on Paper 2",
+                    mode="linked_chat",
+                    conversation_id="conv-bbbb-2222",
+                    citekey="smith2026memory",
+                    workspace_dir=workspace,
+                )
+                add_annotation_thread(
+                    store,
+                    "PAPER002",
+                    p2_ann["annotation"]["id"],
+                    title="Thread B on Paper 2",
+                    mode="archived_qa",
+                    answer="Answer B",
+                    citekey="smith2026memory",
+                    workspace_dir=workspace,
+                )
+
+                # RPC list_all aggregates across project papers
+                all_proj_resp = _rpc(
+                    store,
+                    "zotero_app_annotations",
+                    {"action": "list_all", "workspace_dir": str(workspace)},
+                    req_id=32,
+                )
+                self.assertFalse(all_proj_resp["result"].get("isError", False))
+                all_proj = json.loads(all_proj_resp["result"]["content"][0]["text"])
+                self.assertEqual(all_proj["storageScope"], "project")
+                self.assertEqual(all_proj["totalPapers"], 2)
+                self.assertEqual(all_proj["totalAnnotations"], 2)
+                self.assertEqual(all_proj["totalThreads"], 3)
+                titles_by_key = {p["itemKey"]: p["title"] for p in all_proj["papers"]}
+                self.assertEqual(titles_by_key["PAPER002"], "Long-Horizon Memory Agents")
+                self.assertIn("PAPER001", titles_by_key)
+
+                # Local fallback list_all when workspace_dir is None
+                create_local_annotation(
+                    store,
+                    item2,
+                    kind="text",
+                    page=1,
+                    rects=[[5, 5, 50, 20]],
+                    text="Local-only note",
+                    workspace_dir=None,
+                )
+                all_local = list_all_papers_annotations(store, workspace_dir=None)
+                self.assertEqual(all_local["storageScope"], "local")
+                self.assertEqual(all_local["totalPapers"], 1)
+                self.assertEqual(all_local["papers"][0]["itemKey"], "PAPER002")
+
+                # Persist & clamp rightDrawerWidth in reader state
+                save_ok = _rpc(
+                    store,
+                    "zotero_app_save_state",
+                    {"rightDrawerWidth": 520},
+                    req_id=33,
+                )
+                self.assertEqual(
+                    json.loads(save_ok["result"]["content"][0]["text"])["rightDrawerWidth"],
+                    520,
+                )
+                save_clamped = _rpc(
+                    store,
+                    "zotero_app_save_state",
+                    {"rightDrawerWidth": 120},
+                    req_id=34,
+                )
+                self.assertEqual(
+                    json.loads(save_clamped["result"]["content"][0]["text"])["rightDrawerWidth"],
+                    240,
+                )
+                opened = _rpc(
+                    store,
+                    "zotero_open_reader",
+                    {"workspace_dir": str(workspace)},
+                    req_id=35,
+                )
+                self.assertEqual(
+                    opened["result"]["structuredContent"]["state"]["rightDrawerWidth"],
+                    240,
+                )
+            finally:
+                store.close()
 
 
 if __name__ == "__main__":

@@ -19,6 +19,7 @@ from ..annotations_store import (
     delete_annotation_thread,
     ensure_zotero_annotation_anchor,
     get_annotation_crop_preview,
+    list_all_papers_annotations,
     load_paper_annotations,
     read_conversation_transcript,
     update_annotation,
@@ -49,6 +50,14 @@ _APP_ONLY_META = {
 }
 
 
+def _clamp_drawer_width(val: Any) -> int:
+    try:
+        num = int(round(float(val)))
+    except (TypeError, ValueError):
+        return 340
+    return max(240, min(num, 960))
+
+
 def _load_reader_state(store: ZoteroStore) -> dict[str, Any]:
     path = store.reader_state_path
     if not path.is_file():
@@ -58,6 +67,7 @@ def _load_reader_state(store: ZoteroStore) -> dict[str, Any]:
             "activeWorkspace": None,
             "recentWorkspaces": [],
             "zoom": 1.15,
+            "rightDrawerWidth": 340,
         }
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -68,6 +78,7 @@ def _load_reader_state(store: ZoteroStore) -> dict[str, Any]:
                 "activeWorkspace": data.get("activeWorkspace"),
                 "recentWorkspaces": data.get("recentWorkspaces") if isinstance(data.get("recentWorkspaces"), list) else [],
                 "zoom": float(data.get("zoom", 1.15)),
+                "rightDrawerWidth": _clamp_drawer_width(data.get("rightDrawerWidth", 340)),
             }
     except Exception:
         pass
@@ -77,6 +88,7 @@ def _load_reader_state(store: ZoteroStore) -> dict[str, Any]:
         "activeWorkspace": None,
         "recentWorkspaces": [],
         "zoom": 1.15,
+        "rightDrawerWidth": 340,
     }
 
 
@@ -460,6 +472,8 @@ def tool_zotero_app_save_state(store: ZoteroStore, args: dict[str, Any]) -> dict
         state["recentWorkspaces"] = [resolved, *recent][:8]
     if "zoom" in args and args["zoom"] is not None:
         state["zoom"] = max(0.5, min(float(args["zoom"]), 3.0))
+    if "rightDrawerWidth" in args and args["rightDrawerWidth"] is not None:
+        state["rightDrawerWidth"] = _clamp_drawer_width(args["rightDrawerWidth"])
     return _save_reader_state(store, state)
 
 
@@ -574,6 +588,25 @@ def tool_zotero_app_annotations(store: ZoteroStore, args: dict[str, Any]) -> dic
     if action == "read_transcript":
         conv_id = str(args.get("conversation_id", "")).strip()
         return read_conversation_transcript(conv_id)
+
+    if action == "list_all":
+        res = list_all_papers_annotations(store, workspace_dir=workspace_dir)
+        for p in res.get("papers") or []:
+            if not p.get("title") or p.get("title") == p.get("citekey"):
+                try:
+                    detail = tool_zotero_get_item(
+                        store,
+                        {
+                            "item_key": p["itemKey"],
+                            "library_id": p.get("libraryID"),
+                            "include_annotations": False,
+                        },
+                    )
+                    if detail.get("title"):
+                        p["title"] = detail["title"]
+                except Exception:
+                    pass
+        return res
 
     if not item_key:
         raise ValueError("Parameter 'item_key' is required.")
@@ -783,6 +816,7 @@ TOOL_DEFS: dict[str, dict[str, Any]] = {
                 "activeTabKey": {"type": ["string", "null"]},
                 "activeWorkspace": {"type": ["string", "null"]},
                 "zoom": {"type": "number"},
+                "rightDrawerWidth": {"type": "number"},
             },
             "additionalProperties": False,
         },
@@ -857,6 +891,7 @@ TOOL_DEFS: dict[str, dict[str, Any]] = {
                     "type": "string",
                     "enum": [
                         "list",
+                        "list_all",
                         "create",
                         "ensure_zotero",
                         "update",

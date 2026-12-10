@@ -2,6 +2,7 @@ import { useEffect, useState } from "preact/hooks";
 import type { App } from "@modelcontextprotocol/ext-apps";
 import { callJsonTool } from "../lib/pdfLoader";
 import type { ArchivedQAEntry, ProjectPaperNotes } from "../lib/types";
+import { MarkdownView } from "./MarkdownView";
 
 interface ProjectNotesDrawerProps {
   app: App;
@@ -17,6 +18,7 @@ interface ProjectNotesDrawerProps {
   onJumpToAnchor: (attachmentLabel: string | null, page: number) => void;
   onAttachArchivedQA: (entry: ArchivedQAEntry) => void;
   onOpenAnnotation?: (annotationId: string) => void;
+  onOpenExternalLink?: (url: string) => void;
   onClose: () => void;
 }
 
@@ -34,6 +36,7 @@ export function ProjectNotesDrawer({
   onJumpToAnchor,
   onAttachArchivedQA,
   onOpenAnnotation,
+  onOpenExternalLink,
   onClose,
 }: ProjectNotesDrawerProps) {
   const [previews, setPreviews] = useState<Record<string, string>>({});
@@ -115,14 +118,18 @@ export function ProjectNotesDrawer({
             {notes.summary && (
               <>
                 <div class="section-label">1. 核心摘要与超参速查</div>
-                <div class="note-section-box">{notes.summary}</div>
+                <div class="note-section-box">
+                  <MarkdownView text={notes.summary} onOpenLink={onOpenExternalLink} />
+                </div>
               </>
             )}
 
             {notes.experiments && (
               <>
                 <div class="section-label">2. 实验关联与复现记录</div>
-                <div class="note-section-box">{notes.experiments}</div>
+                <div class="note-section-box">
+                  <MarkdownView text={notes.experiments} onOpenLink={onOpenExternalLink} />
+                </div>
               </>
             )}
 
@@ -146,7 +153,9 @@ export function ProjectNotesDrawer({
                       </button>
                     )}
                   </div>
-                  <div class="qa-card-body">{entry.body}</div>
+                  <div class="qa-card-body">
+                    <MarkdownView text={entry.body} onOpenLink={onOpenExternalLink} />
+                  </div>
                   {entry.imageRelPath && previews[entry.imageRelPath] && (
                     <img
                       class="qa-crop-thumb"

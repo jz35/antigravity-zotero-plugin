@@ -3,24 +3,33 @@ import type { App } from "@modelcontextprotocol/ext-apps";
 import { callJsonTool } from "../lib/pdfLoader";
 import {
   ANNOTATION_COLORS,
+  type AllPapersAnnotationsPayload,
   type AnnotationThread,
   type ConversationTranscript,
   type PaperAnnotation,
 } from "../lib/types";
+import { MarkdownView } from "./MarkdownView";
 
 export type AnnotationFilter = "all" | "with_threads" | "local" | "zotero";
+export type AnnotationScope = "current" | "all";
 
 interface AnnotationsDrawerProps {
   app: App;
   workspaceDir: string | null;
   storageScope: "project" | "local";
+  scope: AnnotationScope;
+  onScopeChange: (scope: AnnotationScope) => void;
+  activeItemKey: string | null;
   annotations: PaperAnnotation[];
   selectedAnnotationId: string | null;
   loading: boolean;
+  allPapersData: AllPapersAnnotationsPayload | null;
+  allPapersLoading: boolean;
   canUpdateContext: boolean;
   canSendMessage: boolean;
   onSelectAnnotation: (id: string | null) => void;
   onJumpToAnnotation: (ann: PaperAnnotation) => void;
+  onOpenPaperAnnotation: (itemKey: string, libraryId: number | null, ann: PaperAnnotation) => void;
   onUpdateAnnotation: (ann: PaperAnnotation, patch: { color?: string; comment?: string }) => Promise<void>;
   onDeleteAnnotation: (ann: PaperAnnotation) => Promise<void>;
   onDeleteThread: (ann: PaperAnnotation, threadId: string) => Promise<void>;
@@ -28,20 +37,28 @@ interface AnnotationsDrawerProps {
   onStartNewChatForAnnotation: (ann: PaperAnnotation) => void;
   onArchiveToAnnotation: (ann: PaperAnnotation) => void;
   onReuseThreadContent: (ann: PaperAnnotation, thread: AnnotationThread, content: string) => void;
+  onOpenExternalLink?: (url: string) => void;
   onRefresh: () => void;
+  onRefreshAllPapers: () => void;
 }
 
 export function AnnotationsDrawer({
   app,
   workspaceDir,
   storageScope,
+  scope,
+  onScopeChange,
+  activeItemKey,
   annotations,
   selectedAnnotationId,
   loading,
+  allPapersData,
+  allPapersLoading,
   canUpdateContext,
   canSendMessage,
   onSelectAnnotation,
   onJumpToAnnotation,
+  onOpenPaperAnnotation,
   onUpdateAnnotation,
   onDeleteAnnotation,
   onDeleteThread,
@@ -49,9 +66,14 @@ export function AnnotationsDrawer({
   onStartNewChatForAnnotation,
   onArchiveToAnnotation,
   onReuseThreadContent,
+  onOpenExternalLink,
   onRefresh,
+  onRefreshAllPapers,
 }: AnnotationsDrawerProps) {
   const [filter, setFilter] = useState<AnnotationFilter>("all");
+  const [allSearch, setAllSearch] = useState("");
+  const [allOnlyWithThreads, setAllOnlyWithThreads] = useState(false);
+  const [collapsedPapers, setCollapsedPapers] = useState<Record<string, boolean>>({});
   const [previews, setPreviews] = useState<Record<string, string>>({});
   const [commentDraft, setCommentDraft] = useState("");
   const [expandedThreads, setExpandedThreads] = useState<Record<string, boolean>>({});
@@ -97,11 +119,19 @@ export function AnnotationsDrawer({
     setConfirmDeleteId(null);
   }, [selectedAnn?.id, selectedAnn?.comment]);
 
-  // Load crop image thumbnails lazily for crop annotations
+  // Load crop image thumbnails lazily for crop annotations (current & all-papers views)
   useEffect(() => {
-    const relPaths = annotations
-      .map((a) => a.cropRelPath)
-      .filter((p): p is string => Boolean(p && p.startsWith("assets/")));
+    const allList = [
+      ...annotations,
+      ...(allPapersData?.papers.flatMap((p) => p.annotations) ?? []),
+    ];
+    const relPaths = Array.from(
+      new Set(
+        allList
+          .map((a) => a.cropRelPath)
+          .filter((p): p is string => Boolean(p && p.startsWith("assets/"))),
+      ),
+    );
 
     let cancelled = false;
     for (const rel of relPaths) {
@@ -124,7 +154,7 @@ export function AnnotationsDrawer({
     return () => {
       cancelled = true;
     };
-  }, [app, workspaceDir, annotations]);
+  }, [app, workspaceDir, annotations, allPapersData]);
 
   const filtered = useMemo(() => {
     const list = annotations.filter((a) => {
@@ -142,10 +172,201 @@ export function AnnotationsDrawer({
     return previews[cacheKey] ?? null;
   };
 
+  const scopeBar = (
+    <div class="scope-segmented-wrap">
+      <div class="scope-segmented">
+        <button
+          class={`scope-seg-btn ${scope === "current" ? "active" : ""}`}
+          onClick={() => onScopeChange("current")}
+        >
+          当前论文{activeItemKey ? ` (${annotations.length})` : ""}
+        </button>
+        <button
+          class={`scope-seg-btn ${scope === "all" ? "active" : ""}`}
+          onClick={() => onScopeChange("all")}
+        >
+          所有论文{allPapersData ? ` (${allPapersData.totalPapers}篇)` : ""}
+        </button>
+      </div>
+    </div>
+  );
+
+  if (scope === "all") {
+    const q = allSearch.trim().toLowerCase();
+    const rawPapers = allPapersData?.papers ?? [];
+    const filteredPapers = rawPapers
+      .map((pg) => {
+        const paperMatch =
+          !q ||
+          pg.title.toLowerCase().includes(q) ||
+          pg.citekey.toLowerCase().includes(q);
+        const matchingAnns = pg.annotations.filter((ann) => {
+          if (allOnlyWithThreads && ann.threads.length === 0) return false;
+          if (!q || paperMatch) return true;
+          const hay = [
+            ann.text ?? "",
+            ann.comment ?? "",
+            ...ann.threads.map((t) => t.title),
+          ]
+            .join("\n")
+            .toLowerCase();
+          return hay.includes(q);
+        });
+        return { ...pg, annotations: matchingAnns };
+      })
+      .filter((pg) => pg.annotations.length > 0);
+
+    const activeScope = allPapersData?.storageScope ?? storageScope;
+    const defaultCollapseAll = filteredPapers.length > 5;
+
+    return (
+      <>
+        {scopeBar}
+        <div class="drawer-header">
+          <span style={{ fontSize: "12px" }}>
+            {activeScope === "project" ? "本项目全部批注" : "本地全部批注"}
+            {allPapersData ? ` (${allPapersData.totalAnnotations})` : ""}
+          </span>
+          <div class="controls-group">
+            <span
+              class="scope-pill"
+              title={activeScope === "project" ? "来自当前项目 papers/annotations/" : "来自插件本地缓存"}
+            >
+              {activeScope === "project" ? "项目库" : "本地库"}
+            </span>
+            <button class="btn ghost" onClick={onRefreshAllPapers} title="刷新全部论文批注">
+              ↻
+            </button>
+          </div>
+        </div>
+
+        <div class="all-papers-toolbar">
+          <input
+            class="input all-papers-search"
+            type="text"
+            placeholder="搜索论文标题、批注原文或对话..."
+            value={allSearch}
+            onInput={(e) => setAllSearch((e.target as HTMLInputElement).value)}
+          />
+          <label class="popover-autosave-toggle" style={{ flexShrink: 0 }}>
+            <input
+              type="checkbox"
+              checked={allOnlyWithThreads}
+              onChange={(e) => setAllOnlyWithThreads((e.target as HTMLInputElement).checked)}
+            />
+            <span>有对话</span>
+          </label>
+        </div>
+
+        <div class="drawer-scroll">
+          {allPapersLoading ? (
+            <div style={{ color: "var(--text-tertiary)", padding: "12px 6px" }}>正在汇总项目论文批注...</div>
+          ) : filteredPapers.length === 0 ? (
+            <div style={{ color: "var(--text-secondary)", fontSize: "12px", padding: "12px 6px", lineHeight: 1.5 }}>
+              {rawPapers.length === 0
+                ? activeScope === "project"
+                  ? "当前项目下还没有已保存的论文批注或关联对话。在任意论文中划词/框选并保存批注后，会按论文自动汇总到这里。"
+                  : "本地尚未保存任何批注。绑定项目目录后，批注会同步归档在项目 papers/annotations/ 中。"
+                : "没有匹配当前筛选条件的批注。"}
+            </div>
+          ) : (
+            filteredPapers.map((pg) => {
+              const isCollapsed = collapsedPapers[pg.itemKey] ?? defaultCollapseAll;
+              const isCurrentPaper =
+                activeItemKey !== null && pg.itemKey.toUpperCase() === activeItemKey.toUpperCase();
+              return (
+                <div class="paper-group-card" key={pg.itemKey}>
+                  <div
+                    class="paper-group-header"
+                    onClick={() =>
+                      setCollapsedPapers((prev) => ({
+                        ...prev,
+                        [pg.itemKey]: !isCollapsed,
+                      }))
+                    }
+                  >
+                    <div class="paper-group-title-wrap">
+                      <div class="paper-group-title" title={pg.title}>
+                        {isCollapsed ? "▸ " : "▾ "}
+                        {pg.title}
+                      </div>
+                      <div class="paper-group-sub">
+                        <span>{pg.citekey}</span>
+                        <span>· {pg.annotations.length} 批注</span>
+                        {pg.threadCount > 0 && <span>· 💬 {pg.threadCount}</span>}
+                        {isCurrentPaper && <span class="current-paper-pill">当前</span>}
+                      </div>
+                    </div>
+                  </div>
+
+                  {!isCollapsed && (
+                    <div class="paper-group-body">
+                      {[...pg.annotations]
+                        .sort((a, b) => a.page - b.page || a.createdAt.localeCompare(b.createdAt))
+                        .map((ann) => {
+                          const cropSrc = getCropSrc(ann);
+                          return (
+                            <div
+                              key={ann.id}
+                              class="annot-list-card compact"
+                              style={{ borderLeftColor: ann.color }}
+                              onClick={() => onOpenPaperAnnotation(pg.itemKey, pg.libraryID, ann)}
+                            >
+                              <div class="annot-list-top">
+                                <span class="annot-source-pill">
+                                  {ann.source === "zotero"
+                                    ? "Zotero"
+                                    : ann.kind === "crop"
+                                      ? "框选"
+                                      : "高亮"}
+                                </span>
+                                <span class="qa-anchor-btn">
+                                  {ann.attachmentLabel} p.{ann.page}
+                                </span>
+                              </div>
+                              {ann.text && <div class="annot-list-excerpt">{ann.text}</div>}
+                              {cropSrc && <img class="qa-crop-thumb" src={cropSrc} alt="Crop preview" />}
+                              {ann.comment && <div class="annot-list-comment">📝 {ann.comment}</div>}
+                              <div class="annot-list-bottom">
+                                <span class={ann.threads.length > 0 ? "thread-count-pill active" : "thread-count-pill"}>
+                                  {ann.threads.length > 0 ? `💬 ${ann.threads.length} 段对话` : "暂无对话"}
+                                </span>
+                                <span style={{ fontSize: "10.5px", color: "var(--text-tertiary)" }}>
+                                  {isCurrentPaper ? "点击定位 →" : "打开论文并定位 →"}
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+      </>
+    );
+  }
+
+  if (!activeItemKey) {
+    return (
+      <>
+        {scopeBar}
+        <div class="drawer-scroll">
+          <div style={{ color: "var(--text-secondary)", fontSize: "12px", padding: "12px 6px", lineHeight: 1.5 }}>
+            尚未打开论文。请先从左侧「📚 文库」选择一篇论文，或点击上方「所有论文」浏览项目内已保存的全部批注与对话。
+          </div>
+        </div>
+      </>
+    );
+  }
+
   if (selectedAnn) {
     const cropSrc = getCropSrc(selectedAnn);
     return (
       <>
+        {scopeBar}
         <div class="drawer-header">
           <button class="btn ghost" onClick={() => onSelectAnnotation(null)} title="返回批注列表">
             ← 列表
@@ -333,7 +554,9 @@ export function AnnotationsDrawer({
                       {thr.answer && (
                         <div class="thread-summary-box">
                           <div class="thread-sub-label">📌 归档结论</div>
-                          <div class="thread-answer-body">{thr.answer}</div>
+                          <div class="thread-answer-body">
+                            <MarkdownView text={thr.answer} onOpenLink={onOpenExternalLink} />
+                          </div>
                         </div>
                       )}
 
@@ -353,7 +576,9 @@ export function AnnotationsDrawer({
                                   <div class="transcript-role">
                                     {turn.role === "user" ? "你" : "Antigravity"}
                                   </div>
-                                  <div class="transcript-text">{turn.text}</div>
+                                  <div class="transcript-text">
+                                    <MarkdownView text={turn.text} onOpenLink={onOpenExternalLink} />
+                                  </div>
                                 </div>
                               ))}
                             </div>
@@ -403,6 +628,7 @@ export function AnnotationsDrawer({
 
   return (
     <>
+      {scopeBar}
       <div class="drawer-header">
         <span style={{ fontSize: "12px" }}>
           批注与对话 ({annotations.length})

@@ -83,6 +83,7 @@ export interface ReaderPersistedState {
   activeWorkspace: string | null;
   recentWorkspaces: string[];
   zoom: number;
+  rightDrawerWidth?: number;
 }
 
 export const ANNOTATION_COLORS = [
@@ -142,6 +143,25 @@ export interface PaperAnnotationsPayload {
   itemKey: string;
   citekey: string;
   annotations: PaperAnnotation[];
+}
+
+export interface PaperAnnotationsGroup {
+  itemKey: string;
+  libraryID: number | null;
+  citekey: string;
+  title: string;
+  updatedAt: string;
+  annotationCount: number;
+  threadCount: number;
+  annotations: PaperAnnotation[];
+}
+
+export interface AllPapersAnnotationsPayload {
+  storageScope: "project" | "local";
+  totalPapers: number;
+  totalAnnotations: number;
+  totalThreads: number;
+  papers: PaperAnnotationsGroup[];
 }
 
 export interface ArchivedQAEntry {

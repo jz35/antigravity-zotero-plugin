@@ -7,7 +7,7 @@ import {
 } from "@modelcontextprotocol/ext-apps";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { z } from "zod";
-import { AnnotationsDrawer } from "./components/AnnotationsDrawer";
+import { AnnotationsDrawer, type AnnotationScope } from "./components/AnnotationsDrawer";
 import { LibraryDrawer } from "./components/LibraryDrawer";
 import { PdfViewport, type SelectedAnnotationEvent } from "./components/PdfViewport";
 import { ProjectNotesDrawer } from "./components/ProjectNotesDrawer";
@@ -16,6 +16,7 @@ import { TopToolbar } from "./components/TopToolbar";
 import { callJsonTool, loadPdfBytes, pdfjsLib } from "./lib/pdfLoader";
 import type {
   ActiveSelection,
+  AllPapersAnnotationsPayload,
   AnnotationThread,
   ArchivedQAEntry,
   HighlightRect,
@@ -62,12 +63,17 @@ function ZoteroReaderApp() {
   const [libraryDrawerOpen, setLibraryDrawerOpen] = useState(true);
   const [notesDrawerOpen, setNotesDrawerOpen] = useState(false);
   const [rightDrawerTab, setRightDrawerTab] = useState<"annotations" | "notes">("annotations");
+  const [rightDrawerWidth, setRightDrawerWidth] = useState(340);
+  const [isResizingRightDrawer, setIsResizingRightDrawer] = useState(false);
+  const [annotationScope, setAnnotationScope] = useState<AnnotationScope>("current");
   const [activeWorkspace, setActiveWorkspace] = useState<string | null>(null);
   const [availableWorkspaces, setAvailableWorkspaces] = useState<WorkspaceCandidate[]>([]);
   const [projectNotes, setProjectNotes] = useState<ProjectPaperNotes | null>(null);
   const [notesLoading, setNotesLoading] = useState(false);
   const [paperAnnotations, setPaperAnnotations] = useState<PaperAnnotationsPayload | null>(null);
   const [annotationsLoading, setAnnotationsLoading] = useState(false);
+  const [allPapersAnnotations, setAllPapersAnnotations] = useState<AllPapersAnnotationsPayload | null>(null);
+  const [allAnnotationsLoading, setAllAnnotationsLoading] = useState(false);
   const [selectedAnnotationId, setSelectedAnnotationId] = useState<string | null>(null);
   const [focusedAnnotationId, setFocusedAnnotationId] = useState<string | null>(null);
 
@@ -77,6 +83,7 @@ function ZoteroReaderApp() {
   const jumpSeqRef = useRef(0);
   const pdfDocRef = useRef<PDFDocumentProxy | null>(null);
   const focusTimerRef = useRef<number | null>(null);
+  const rightDrawerWidthRef = useRef(340);
 
   const clearSelection = useCallback(() => {
     setSelection(null);
@@ -178,6 +185,21 @@ function ZoteroReaderApp() {
     [],
   );
 
+  const refreshAllPapersAnnotations = useCallback(async (ws: string | null) => {
+    setAllAnnotationsLoading(true);
+    try {
+      const res = await callJsonTool<AllPapersAnnotationsPayload>(mcpApp, "zotero_app_annotations", {
+        action: "list_all",
+        workspace_dir: ws,
+      });
+      setAllPapersAnnotations(res);
+    } catch {
+      setAllPapersAnnotations(null);
+    } finally {
+      setAllAnnotationsLoading(false);
+    }
+  }, []);
+
   const loadPdfForItem = useCallback(
     async (item: ZoteroItemDetail, attKey: string | null, targetPage?: number | null) => {
       setPdfError(null);
@@ -230,6 +252,11 @@ function ZoteroReaderApp() {
         setActiveTabKey(st.activeTabKey ?? null);
         setActiveWorkspace(st.activeWorkspace ?? null);
         if (st.zoom) setZoom(st.zoom);
+        if (st.rightDrawerWidth) {
+          const w = Math.max(240, Math.min(st.rightDrawerWidth, 960));
+          setRightDrawerWidth(w);
+          rightDrawerWidthRef.current = w;
+        }
       }
       if (Array.isArray(payload.availableWorkspaces)) {
         setAvailableWorkspaces(payload.availableWorkspaces);
@@ -279,7 +306,13 @@ function ZoteroReaderApp() {
     });
   }, [applyInitPayload]);
 
-  const openPaperByKey = async (itemKey: string, libraryId?: number, targetPage?: number) => {
+  const openPaperByKey = async (
+    itemKey: string,
+    libraryId?: number,
+    targetPage?: number,
+    targetAttachmentKey?: string,
+    selectAnnotationId?: string | null,
+  ) => {
     setSelection(null);
     setPdfLoadingMsg("正在获取论文详情...");
     try {
@@ -292,7 +325,7 @@ function ZoteroReaderApp() {
         (a) => a.fileExists && (a.contentType === "application/pdf" || (a.filename ?? "").toLowerCase().endsWith(".pdf")),
       );
       const existingTab = tabs.find((t) => t.itemKey === detail.key);
-      const chosenAtt = existingTab?.attachmentKey || pdfAtts[0]?.attachmentKey || null;
+      const chosenAtt = targetAttachmentKey || existingTab?.attachmentKey || pdfAtts[0]?.attachmentKey || null;
       const page = targetPage || existingTab?.page || 1;
 
       const nextTab: ReaderTab = {
@@ -311,7 +344,10 @@ function ZoteroReaderApp() {
       setLibraryDrawerOpen(false);
       persistState({ openTabs: nextTabs, activeTabKey: detail.key });
 
-      setSelectedAnnotationId(null);
+      setSelectedAnnotationId(selectAnnotationId ?? null);
+      if (selectAnnotationId) {
+        flashFocusAnnotation(selectAnnotationId);
+      }
       refreshProjectNotes(activeWorkspace, detail);
       refreshPaperAnnotations(activeWorkspace, detail);
       await loadPdfForItem(detail, chosenAtt, page);
@@ -763,6 +799,7 @@ function ZoteroReaderApp() {
           refreshProjectNotes(res.activeWorkspace, activeItem);
           refreshPaperAnnotations(res.activeWorkspace, activeItem);
         }
+        refreshAllPapersAnnotations(res.activeWorkspace);
         showToast("已绑定所选实验项目目录");
       }
     } catch (err) {
@@ -853,8 +890,66 @@ function ZoteroReaderApp() {
     clearSelection();
     setNotesDrawerOpen(true);
     setRightDrawerTab("annotations");
+    setAnnotationScope("current");
     setSelectedAnnotationId(ev.id);
     flashFocusAnnotation(ev.id);
+  };
+
+  const handleOpenPaperAnnotation = async (
+    itemKey: string,
+    libraryId: number | null,
+    ann: PaperAnnotation,
+  ) => {
+    setNotesDrawerOpen(true);
+    setRightDrawerTab("annotations");
+    setAnnotationScope("current");
+    if (activeItem && activeItem.key.toUpperCase() === itemKey.toUpperCase()) {
+      setSelectedAnnotationId(ann.id);
+      await handleJumpToAnnotation(ann);
+      return;
+    }
+    await openPaperByKey(
+      itemKey,
+      libraryId ?? undefined,
+      ann.page,
+      ann.attachmentKey ?? undefined,
+      ann.id,
+    );
+  };
+
+  const handleOpenExternalLink = useCallback(
+    async (url: string) => {
+      try {
+        await mcpApp.openLink({ url });
+      } catch {
+        showToast(`链接：${url}`);
+      }
+    },
+    [showToast],
+  );
+
+  const handleStartResizeRightDrawer = (e: MouseEvent) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startWidth = rightDrawerWidthRef.current;
+    setIsResizingRightDrawer(true);
+
+    const onMouseMove = (ev: MouseEvent) => {
+      const maxW = Math.min(960, Math.floor(window.innerWidth * 0.78));
+      const nextW = Math.max(240, Math.min(maxW, Math.round(startWidth + (startX - ev.clientX))));
+      rightDrawerWidthRef.current = nextW;
+      setRightDrawerWidth(nextW);
+    };
+
+    const onMouseUp = () => {
+      window.removeEventListener("mousemove", onMouseMove);
+      window.removeEventListener("mouseup", onMouseUp);
+      setIsResizingRightDrawer(false);
+      persistState({ rightDrawerWidth: rightDrawerWidthRef.current });
+    };
+
+    window.addEventListener("mousemove", onMouseMove);
+    window.addEventListener("mouseup", onMouseUp);
   };
 
   const handleJumpToAnnotation = async (ann: PaperAnnotation) => {
@@ -1023,15 +1118,29 @@ function ZoteroReaderApp() {
   // Auto-refresh annotations & notes when returning focus to the reader after Agent auto-archives
   useEffect(() => {
     const onFocus = () => {
-      if (!connected || !activeItem) return;
-      refreshPaperAnnotations(activeWorkspace, activeItem);
-      if (activeWorkspace && notesDrawerOpen) {
+      if (!connected) return;
+      if (activeItem) {
+        refreshPaperAnnotations(activeWorkspace, activeItem);
+      }
+      if (notesDrawerOpen && annotationScope === "all") {
+        refreshAllPapersAnnotations(activeWorkspace);
+      }
+      if (activeWorkspace && activeItem && notesDrawerOpen) {
         refreshProjectNotes(activeWorkspace, activeItem);
       }
     };
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [connected, activeItem, activeWorkspace, notesDrawerOpen, refreshPaperAnnotations, refreshProjectNotes]);
+  }, [
+    connected,
+    activeItem,
+    activeWorkspace,
+    notesDrawerOpen,
+    annotationScope,
+    refreshPaperAnnotations,
+    refreshAllPapersAnnotations,
+    refreshProjectNotes,
+  ]);
 
   return (
     <div class="reader-shell">
@@ -1053,11 +1162,15 @@ function ZoteroReaderApp() {
         onToggleLibraryDrawer={() => setLibraryDrawerOpen((v) => !v)}
         onToggleNotesDrawer={() => {
           setNotesDrawerOpen((v) => {
-            if (!v && activeItem) {
-              refreshPaperAnnotations(activeWorkspace, activeItem);
-              if (activeWorkspace) refreshProjectNotes(activeWorkspace, activeItem);
+            const opening = !v;
+            if (opening) {
+              if (activeItem) refreshPaperAnnotations(activeWorkspace, activeItem);
+              if (annotationScope === "all" || !activeItem) {
+                refreshAllPapersAnnotations(activeWorkspace);
+              }
+              if (activeWorkspace && activeItem) refreshProjectNotes(activeWorkspace, activeItem);
             }
-            return !v;
+            return opening;
           });
         }}
         onSelectTab={(key) => {
@@ -1096,6 +1209,7 @@ function ZoteroReaderApp() {
             refreshProjectNotes(ws, activeItem);
             refreshPaperAnnotations(ws, activeItem);
           }
+          refreshAllPapersAnnotations(ws);
           showToast("已切换实验项目目录");
         }}
         onPickWorkspaceNative={handlePickWorkspaceNative}
@@ -1103,7 +1217,7 @@ function ZoteroReaderApp() {
         onRefreshWorkspaces={handleRefreshWorkspaces}
       />
 
-      <div class="reader-body">
+      <div class={`reader-body ${isResizingRightDrawer ? "is-resizing" : ""}`}>
         {libraryDrawerOpen && (
           <LibraryDrawer
             libraries={libraries}
@@ -1171,7 +1285,20 @@ function ZoteroReaderApp() {
         </main>
 
         {notesDrawerOpen && (
-          <aside class="drawer right">
+          <aside
+            class="drawer right"
+            style={{ width: `${rightDrawerWidth}px` }}
+          >
+            <div
+              class={`drawer-resizer ${isResizingRightDrawer ? "active" : ""}`}
+              title="拖动调整侧边栏宽度（双击重置）"
+              onMouseDown={handleStartResizeRightDrawer}
+              onDblClick={() => {
+                rightDrawerWidthRef.current = 380;
+                setRightDrawerWidth(380);
+                persistState({ rightDrawerWidth: 380 });
+              }}
+            />
             <div class="drawer-tabs">
               <button
                 class={`drawer-tab-btn ${rightDrawerTab === "annotations" ? "active" : ""}`}
@@ -1203,9 +1330,19 @@ function ZoteroReaderApp() {
                 app={mcpApp}
                 workspaceDir={activeWorkspace}
                 storageScope={paperAnnotations?.storageScope ?? (activeWorkspace ? "project" : "local")}
+                scope={annotationScope}
+                onScopeChange={(nextScope) => {
+                  setAnnotationScope(nextScope);
+                  if (nextScope === "all") {
+                    refreshAllPapersAnnotations(activeWorkspace);
+                  }
+                }}
+                activeItemKey={activeItem?.key ?? null}
                 annotations={mergedAnnotations}
                 selectedAnnotationId={selectedAnnotationId}
                 loading={annotationsLoading}
+                allPapersData={allPapersAnnotations}
+                allPapersLoading={allAnnotationsLoading}
                 canUpdateContext={canUpdateContext}
                 canSendMessage={canSendMessage}
                 onSelectAnnotation={(id) => {
@@ -1213,6 +1350,7 @@ function ZoteroReaderApp() {
                   if (id) flashFocusAnnotation(id);
                 }}
                 onJumpToAnnotation={handleJumpToAnnotation}
+                onOpenPaperAnnotation={handleOpenPaperAnnotation}
                 onUpdateAnnotation={handleUpdateAnnotation}
                 onDeleteAnnotation={handleDeleteAnnotation}
                 onDeleteThread={handleDeleteThread}
@@ -1220,7 +1358,9 @@ function ZoteroReaderApp() {
                 onStartNewChatForAnnotation={handleStartNewChatForAnnotation}
                 onArchiveToAnnotation={handleArchiveToAnnotation}
                 onReuseThreadContent={handleReuseThreadContent}
+                onOpenExternalLink={handleOpenExternalLink}
                 onRefresh={() => refreshPaperAnnotations(activeWorkspace, activeItem)}
+                onRefreshAllPapers={() => refreshAllPapersAnnotations(activeWorkspace)}
               />
             ) : (
               <ProjectNotesDrawer
@@ -1238,9 +1378,11 @@ function ZoteroReaderApp() {
                 onAttachArchivedQA={handleAttachArchivedQA}
                 onOpenAnnotation={(annId) => {
                   setRightDrawerTab("annotations");
+                  setAnnotationScope("current");
                   setSelectedAnnotationId(annId);
                   flashFocusAnnotation(annId);
                 }}
+                onOpenExternalLink={handleOpenExternalLink}
                 onClose={() => setNotesDrawerOpen(false)}
               />
             )}

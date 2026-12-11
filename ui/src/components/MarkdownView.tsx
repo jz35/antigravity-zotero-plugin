@@ -15,12 +15,12 @@ function renderInline(
   keyPrefix = "in",
 ): ComponentChildren[] {
   const out: ComponentChildren[] = [];
+  const re = new RegExp(INLINE_TOKEN_RE.source, "g");
   let lastIdx = 0;
   let match: RegExpExecArray | null;
   let seq = 0;
 
-  INLINE_TOKEN_RE.lastIndex = 0;
-  while ((match = INLINE_TOKEN_RE.exec(line)) !== null) {
+  while ((match = re.exec(line)) !== null) {
     if (match.index > lastIdx) {
       out.push(line.slice(lastIdx, match.index));
     }

@@ -3,6 +3,9 @@
 </p>
 
 <p align="center">
+  <a href="https://jz35.github.io/antigravity-zotero-plugin/">
+    <img src="https://img.shields.io/badge/在线体验-GitHub_Pages_Demo-2563EB?logo=githubpages&logoColor=white" alt="Live Demo" />
+  </a>
   <a href="https://github.com/jz35/antigravity-zotero-plugin/actions/workflows/ci.yml">
     <img src="https://github.com/jz35/antigravity-zotero-plugin/actions/workflows/ci.yml/badge.svg" alt="CI" />
   </a>
@@ -25,6 +28,8 @@
 **Zotero Desktop Plugin for Antigravity** 将 Google Antigravity 直接连接到你本机的 **Zotero Desktop** 文献库，打造 **All-in-Antigravity** 的科研阅读与实验闭环：在右侧辅助面板直接精读原版 PDF、划词或框选公式/架构图向 Agent 提问、按需将问答与实验复现记录沉淀到当前实验项目的 `papers/` 目录，让读论文与改代码跑实验在同一个工作台无缝衔接。
 
 ## 🎬 效果演示与截图
+
+> **🌐 [点击在线体验交互式 Live Demo →](https://jz35.github.io/antigravity-zotero-plugin/)**（纯前端沙箱，内置学术示例 PDF，可直接体验划词/框选批注、Markdown 多轮对话与项目笔记）。
 
 <p align="center">
   <img src="assets/screenshots/demo-workflow.gif" alt="Zotero Paper Reader Workflow Demo" width="100%" />

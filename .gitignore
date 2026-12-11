@@ -31,3 +31,4 @@ desktop.ini
 # Frontend dev dependencies (built singlefile bundle in server/zotero_server/assets/reader.html IS committed)
 ui/node_modules/
 ui/dist/
+ui/dist-demo/

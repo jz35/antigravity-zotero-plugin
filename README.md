@@ -3,6 +3,9 @@
 </p>
 
 <p align="center">
+  <a href="https://jz35.github.io/antigravity-zotero-plugin/">
+    <img src="https://img.shields.io/badge/Live_Demo-GitHub_Pages-2563EB?logo=githubpages&logoColor=white" alt="Live Demo" />
+  </a>
   <a href="https://github.com/jz35/antigravity-zotero-plugin/actions/workflows/ci.yml">
     <img src="https://github.com/jz35/antigravity-zotero-plugin/actions/workflows/ci.yml/badge.svg" alt="CI" />
   </a>
@@ -25,6 +28,8 @@
 **Zotero Desktop Plugin for Antigravity** connects Google Antigravity directly to your local **Zotero Desktop** library for an **All-in-Antigravity** research-to-experiment workflow: read original PDFs in the interactive side-pane reader, select text or crop equations/figures to ask the Agent alongside your codebase, and archive distilled Q&As and experiment findings on demand into your project's `papers/` knowledge base.
 
 ## 🎬 Demo & Screenshots
+
+> **🌐 [Try the Interactive Live Demo in Browser →](https://jz35.github.io/antigravity-zotero-plugin/)** (pure frontend sandbox with sample PDFs, text selection & crop annotations, Markdown chat threads, and `papers/` project notes).
 
 <p align="center">
   <img src="assets/screenshots/demo-workflow.gif" alt="Zotero Paper Reader Workflow Demo" width="100%" />

@@ -38,6 +38,6 @@ jobs:
       - name: Install UI dependencies
         working-directory: ui
         run: npm ci
-      - name: Typecheck and build singlefile reader bundle
+      - name: Typecheck and build singlefile reader and demo bundles
         working-directory: ui
-        run: npm run typecheck && npm run build
+        run: npm run typecheck && npm run build && npm run build:demo
